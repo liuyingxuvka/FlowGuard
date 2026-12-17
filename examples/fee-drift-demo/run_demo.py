@@ -34,7 +34,8 @@ def invoice_row(invoice: str, days: int) -> str:
     return f"{invoice},{export_fee(days)}"
 """
 
-DRIFTED_EXPORT = BATCH_EXPORT.replace("days - 3) * 2", "days - 3) * 3") + """
+REPRICED_EXPORT = BATCH_EXPORT.replace("days - 3) * 2", "days - 3) * 3")
+DRIFTED_EXPORT = REPRICED_EXPORT + """
 
 def safe_parse_days(raw: str) -> int:
     try:
@@ -106,6 +107,50 @@ def compare_amounts(root, run):
               f"copies {'agree' if agree else 'differ'}, requirement {'pass' if correct else 'fail'}")
 
 
+def compare_ci_runs(root: Path, run) -> None:
+    """Vary only test selection, then repair the edit and assert the actual amounts."""
+    py = sys.executable
+    base = run("git", "rev-parse", "HEAD").stdout.strip()
+    export = root / "batch" / "fees.py"
+    export.write_text(REPRICED_EXPORT, encoding="utf-8")
+    (root / "test_runtime.py").write_text(
+        "import sys\n\ndef test_supported_python():\n    assert sys.version_info >= (3, 11)\n", encoding="utf-8"
+    )
+
+    run("git", "add", "batch/fees.py", "test_runtime.py")
+    run("git", "commit", "-qm", "Change just one rate and add an unrelated runtime test")
+
+    def check(selection, expected_exit, passed, evidence):
+        result = run(py, "-m", "pytest", "-q", "--color=no", "--flowguard-base", base, selection, check=False)
+        details = run(py, "-m", "flowguard", "show", "--last", "--full").stdout
+        if (result.returncode != expected_exit or f"{passed} passed" not in result.stdout
+                or not all(item in details for item in evidence)):
+            raise RuntimeError(result.stdout + result.stderr + details)
+        return details
+
+    print("\n=== One agreement under different CI test selections ===")
+    check("test_runtime.py", 0, 1, ("not compared: LATE_FEE", "no recorded JSON inputs"))
+    print("LATE_FEE | unrelated test | not compared (no inputs) | exit 0")
+    check("test_fees.py", 1, 2, ("red: same LATE_FEE: on days=5:",
+                                 "checkout/fees.py:late_fee returns 4", "batch/fees.py:export_fee returns 6"))
+    print("LATE_FEE | fee tests      | mismatch (4 vs 6)        | exit 1")
+
+    export.write_text(BATCH_EXPORT, encoding="utf-8")
+    # A green exit alone says nothing about the amount. Check both public results explicitly.
+    (root / "test_fees.py").write_text(TEST_FEES + """
+
+def test_both_amounts_on_day_five():
+    assert invoice_total(100, days=5) - 100 == 4
+    assert invoice_row("INV-42", days=5) == "INV-42,4"
+""", encoding="utf-8")
+    run("git", "add", "batch/fees.py", "test_fees.py")
+    run("git", "commit", "-qm", "Restore the rate and pin both results for day five")
+    details = check("test_fees.py", 0, 3, ("0 red",))
+    if "not compared: LATE_FEE" in details or "not checked in this run:" in details:
+        raise RuntimeError(details)
+    print("LATE_FEE | after repair   | confirmed (4 vs 4)       | exit 0")
+
+
 def main() -> int:
     py = sys.executable
     # Git hooks can pass the caller's repository through the environment.
@@ -175,6 +220,7 @@ def main() -> int:
                 and sum(line.startswith("red: ") for line in report.splitlines()) == 2
                 and not any(part in guarded.stdout + receipt.stdout for part in absent)
                 and receipt.returncode == 0 and all(part in receipt.stdout for part in findings)):
+            compare_ci_runs(root, run)
             compare_amounts(root, run)
             return 0
         print(baseline.stderr + native.stderr + guarded.stderr + receipt.stderr, end="", file=sys.stderr)

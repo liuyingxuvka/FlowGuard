@@ -297,6 +297,20 @@ def test_both_readmes_show_actual_output_from_the_fee_demo():
         "rates 3/3, expected 4: ordinary pass, copies agree, requirement fail",
         "rates 3/3, expected 6: ordinary pass, copies agree, requirement pass",
     ]
+    # The same changed rate under two test selections, followed by a checked repair.
+    comparison = [
+        "LATE_FEE | unrelated test | not compared (no inputs) | exit 0",
+        "LATE_FEE | fee tests      | mismatch (4 vs 6)        | exit 1",
+        "LATE_FEE | after repair   | confirmed (4 vs 4)       | exit 0",
+    ]
+    assert [line for line in result.stdout.splitlines() if line.startswith("LATE_FEE |")] == comparison
+    for guide in ("README.md", "README.zh-CN.md"):
+        page = (demo.parent / guide).read_text(encoding="utf-8")
+        assert "\n".join(comparison) in page
+        assert "python examples/fee-drift-demo/run_demo.py" in page
+        assert "fetch-depth: 0" in page and '--flowguard-base "${{ github.event.pull_request.base.sha }}"' in page
+        assert "if: ${{ !cancelled() }}" in page
+        assert "python -m flowguard show --last --full" in page
     for name in ('README.md', 'README.zh-CN.md'):
         text = (ROOT / name).read_text(encoding='utf-8')
         excerpts = re.findall(r'```console\n(.*?)\n```', text, re.S)

@@ -91,7 +91,9 @@ red: ledger: Form cannot be registered: batch/fees.py:13 except Exception (batch
 red: same LATE_FEE: on days=5: the reference checkout/fees.py:late_fee returns 4, batch/fees.py:export_fee returns 6 -> make batch/fees.py:export_fee agree with the reference
 ```
 
-接下来的演示移除吞错函数，换成只查宽限期和费用是否为正的测试，用这组测试对照四种改法。两边都收 6 元，彼此就对得上。只有独立写明“应收 4 元”的检查能抓到这处错误。等要求真的改为 6 元，两项检查才都通过。
+[English](./examples/fee-drift-demo/README.md) · [自动检查示例](./examples/fee-drift-demo/README.zh-CN.md)
+
+四种改法只测宽限期和费用是否为正。两边收 6 元，结果一致却违反应收 4 元的要求。要求改为 6 元，两项才都通过。
 
 > **AI 可以这样用大白话汇报**
 > *“这两个测试都通过了。同一笔逾期 5 天的账单，结账加 4，CSV 导出却加 6。新加的函数会把错误当成数字 0。”*

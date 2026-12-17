@@ -91,9 +91,10 @@ red: ledger: Form cannot be registered: batch/fees.py:13 except Exception (batch
 red: same LATE_FEE: on days=5: the reference checkout/fees.py:late_fee returns 4, batch/fees.py:export_fee returns 6 -> make batch/fees.py:export_fee agree with the reference
 ```
 
-The demo then removes the fallback and switches to tests of the grace period and positive fees.
-It runs four variations with these same tests. If both copies charge 6, they agree.
-An independent expectation of 4 catches that mistake. Once the requirement changes to 6, both checks pass.
+[CI example](./examples/fee-drift-demo/README.md) · [中文说明](./examples/fee-drift-demo/README.zh-CN.md)
+
+Four variants test only the grace period and positive fees.
+Both copies can charge 6 and violate a separate rule requiring 4. Change the rule to 6 and both checks pass.
 
 > **An example of how your AI could explain it**
 > *“The two tests passed. For a bill five days overdue, checkout adds 4 and the CSV job adds 6. The new helper can hide an error by returning 0.”*
