@@ -1,0 +1,75 @@
+--- a/README.md
++++ b/README.md
+@@ -166,7 +166,7 @@
+ 
+ ### Level 1: Necessary copies and the fallback ledger
+ 
+-[Check for reuse](./docs/intent-guide.md#reuse) first. Mark copies that must agree (`#` Python, `//` TS/JS, `ref` for the reference).
++[Check reuse](./docs/intent-guide.md#reuse). Mark copies whose results must agree (`#` Python, `//` TS/JS, `ref` for reference). Test each format separately.
+ 
+ ```python
+ # flowguard: same ROUND ref
+--- a/README.zh-CN.md
++++ b/README.zh-CN.md
+@@ -163,7 +163,7 @@
+ 
+ ### 第 1 级：必要副本与异常兜底账本
+ 
+-先[查能否复用](./docs/intent-guide.md#reuse)。只标必须一致的副本（Python 用 `#`，TS/JS 用 `//`，`ref` 标参照）。
++先[查能否复用](./docs/intent-guide.md#reuse)。只标结果须一致的副本（Python `#`，TS/JS `//`，`ref` 标参照）。格式不同就分开测。
+ 
+ ```python
+ # flowguard: same ROUND ref
+--- a/.agents/skills/flowguard/reference.md
++++ b/.agents/skills/flowguard/reference.md
+@@ -92,8 +92,8 @@
+ 
+ ## Reuse
+ 
+-Trace one input from its source to each view. Check units and assertions.
+-Look up `same` groups by name. Follow test helpers to see what they call.
++Trace one input to each view. Check units and assertions.
++Look up `same` groups by name. Follow helpers to actual calls.
+ For hard-to-find parts, [link code and a test file](#documents-generated-files-and-data-files)
+ under one heading. Try `show "heading words"`. AI notes cannot set policy.
+ 
+@@ -105,8 +105,8 @@
+ 
+ - For a continuing requirement, [store its source](#sources-and-fallback-reasons) and
+   [link the rule](#owner-rules-and-open-items) where it applies.
+-- Consolidate copies that can share one implementation. For copies that must remain separate and agree,
+-  mark each with the [same name](#agreement-comments) in the same change.
++- Share one implementation if possible. If separate copies must return equal results, mark each with the
++  [same name](#agreement-comments) in the same change. Test different formats separately.
+ - For an independently known answer, write a test or an [executable rule](#intent-rules-and-real-context).
+   A test should exercise the actual UI, data store, transaction, I/O or installed package when it matters.
+   A source map or a finite rule cannot establish concurrency or consistency between stores.
+--- a/docs/intent-guide.md
++++ b/docs/intent-guide.md
+@@ -1204,8 +1204,24 @@
+ look up its group with `show NAME`. Follow test helpers to the actual calls. Check the scope,
+ units and results. A test that checks an item ID can miss a wrong quantity.
+ 
+-Share the calculation where possible. Two views can use the same available stock count
+-and display it in different units. Check both on the same item, including a zero balance.
++Share the calculation where possible. Use `same` for copies whose results must agree for the same inputs.
++Python can [compare a field](#signatures-projections-and-baseline-identity) if that field must agree.
++When the formats differ, test each against an independent expectation. For example, `available` returns a
++number and the label shows it as text. Check both in `tests/test_stock.py`.
++
++```python
++from picking import label
++from stock import available
++
++
++def test_reserved():
++    assert available(3, 3) == 0
++    assert label(3, 3) == "0"
++    assert available(10, 3) == 7
++    assert label(10, 3) == "7"
++```
++
++If an existing decision governs both functions, link each to that rule. Their return types can differ.
+ If a lookup comes up empty, inspect the call sites and tests before deciding anything is missing.
+ 
+ When an important connection is easy to miss, link the relevant passage of an existing note.
