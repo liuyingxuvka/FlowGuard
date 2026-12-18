@@ -1,6 +1,6 @@
 # Changelog
 
-## v8.0.0 - 2026-12-16 - Trace decisions from code and tests
+## v8.0.0 - 2026-12-18 - Trace decisions from code and tests
 
 **Major release.** See the [8.0 upgrade guide](https://github.com/liuyingxuvka/FlowGuard/blob/v8.0.0/docs/upgrade-8.0.md) for migration.
 
