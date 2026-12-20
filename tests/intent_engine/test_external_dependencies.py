@@ -61,6 +61,77 @@ def test_external_environment_change_is_executed_and_matches_full(tmp_path, monk
     assert 'test_external' in (cfg.cache / 'check-output.txt').read_text()
 
 
+@pytest.mark.parametrize('local_package', [True, False], ids=['package', 'namespace'])
+def test_an_external_provider_cannot_borrow_a_same_named_project_file(tmp_path, monkeypatch, local_package):
+    root, cfg = project(tmp_path)
+    outside = tmp_path / 'outside'
+    package = 'provider_' + uuid.uuid4().hex
+    for folder in (root, outside):
+        (folder / package).mkdir(parents=True)
+        if folder == outside or local_package:
+            (folder / package / '__init__.py').write_text('')
+    (root / package / 'helper.py').write_text('def read(): return "local"\n')
+    actual = outside / package / 'helper.py'
+    actual.write_text('def read(): return "external"\n')
+    (root / 'tests/test_flowguard_intent.py').write_text(cli.SENTINEL)
+    (root / 'tests/test_external.py').write_text(
+        f'from {package}.helper import read\ndef test_external(): assert read() == "external"\n')
+    paths = [str(outside), '.'] if local_package else ['.', str(outside)]
+    config = root / 'pyproject.toml'
+    config.write_text(config.read_text() + '[tool.pytest.ini_options]\npythonpath = ' + json.dumps(paths) + '\n')
+    assert cli_fixture.check(cfg, everything=True) == 0
+    actual.write_text('def read(): return "changed outside"\n')
+    selected = calls(monkeypatch)
+    incremental = cli_fixture.check(cfg)
+    assert incremental == cli_fixture.check(cfg, everything=True) == 1
+    assert any('tests/test_external.py' in command for command in selected)
+    saved = dependency(cfg)
+    assert f'{package}/helper.py' in saved and any(package in reason for reason in saved['<unresolved>'])
+
+
+def test_new_same_named_external_module_invalidates_saved_inputs_without_importing_it(tmp_path):
+    from flowguard.intent.config import load_config
+    root, outside = tmp_path / 'project', tmp_path / 'outside'
+    (root / 'tests').mkdir(parents=True)
+    outside.mkdir()
+    (outside / 'unrelated.py').write_text('raise AssertionError("never import")\n')
+    (root / 'pyproject.toml').write_text('[tool.pytest.ini_options]\npythonpath = ["../outside"]\n')
+    (root / 'helper.py').write_text('VALUE = 3\n')
+    (root / 'tests/test_external.py').write_text('from helper import VALUE\ndef test_external(): assert VALUE == 3\n')
+    cfg = load_config(root)
+    before = dependency(cfg)
+    assert '<unresolved>' not in before
+    (outside / 'helper.py').write_text('raise AssertionError("never import")\n')
+    with closing(build(root)) as graph:
+        saved = dict(dependencies=deps.standard_keys(before))
+        assert 'listing:' in deps.stale(saved, deps.Now(cfg, graph))
+    assert any('helper' in reason for reason in dependency(cfg)['<unresolved>'])
+
+
+@pytest.mark.parametrize('subpath', ['late', 'late.zip', 'late.zip/modules'])
+def test_late_external_path_cannot_reuse_a_missing_importer(tmp_path, subpath):
+    import sys
+    from zipfile import ZipFile
+    from flowguard.intent.config import load_config
+    root, outside = tmp_path / 'project', tmp_path / subpath
+    (root / 'tests').mkdir(parents=True)
+    (root / 'pyproject.toml').write_text(f'[tool.pytest.ini_options]\npythonpath = ["../{subpath}"]\n')
+    (root / 'helper.py').write_text('VALUE = 3\n')
+    (root / 'tests/test_external.py').write_text('from helper import VALUE\ndef test_external(): assert VALUE == 3\n')
+    cfg = load_config(root)
+    before = dependency(cfg)
+    assert '<unresolved>' not in before
+    if subpath == 'late':
+        outside.mkdir()
+        (outside / 'helper.py').write_text('raise AssertionError("never import")\n')
+    else:
+        with ZipFile(tmp_path / 'late.zip', 'w') as archive:
+            name = 'helper.py' if subpath == 'late.zip' else 'modules/helper/__init__.py'
+            archive.writestr(name, 'raise AssertionError("never import")\n')
+    assert any('helper' in reason for reason in dependency(cfg)['<unresolved>'])
+    assert str(outside.resolve()) not in sys.path_importer_cache
+
+
 def test_external_source_change_is_not_hidden_by_unchanged_distribution_identity(tmp_path, monkeypatch):
     root, cfg, module = external_project(tmp_path, source='def read(): return "alpha"\n')
     assert cli_fixture.check(cfg, everything=True) == 0

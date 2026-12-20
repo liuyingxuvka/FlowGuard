@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ast
 import codecs
+from functools import cached_property
 from importlib.metadata import distributions
 import fnmatch
 import json
@@ -315,6 +316,27 @@ def map_stage_keys(change, context):
     return result
 
 
+def _external_providers(path, tops):
+    """Check this analysis's filesystem snapshot without consulting or populating process-wide importer caches."""
+    if path.is_dir():
+        from importlib import machinery
+        finder = machinery.FileFinder(str(path),
+                                      (machinery.ExtensionFileLoader, machinery.EXTENSION_SUFFIXES),
+                                      (machinery.SourceFileLoader, machinery.SOURCE_SUFFIXES),
+                                      (machinery.SourcelessFileLoader, machinery.BYTECODE_SUFFIXES))
+        return {name for name in tops if finder.find_spec(name) is not None}
+    # A Python path can also name a ZIP archive or a subdirectory inside it.
+    from zipfile import ZipFile, is_zipfile
+    archive = next((p for p in (path, *path.parents) if p.is_file()), None)
+    if archive is None or not is_zipfile(archive):
+        return set()
+    with ZipFile(archive) as package:
+        entries = set(package.namelist())
+    prefix = path.relative_to(archive)
+    suffixes = ('/', '.py', '.pyc', '/__init__.py', '/__init__.pyc')
+    return {name for name in tops if any((prefix / name).as_posix() + ext in entries for ext in suffixes)}
+
+
 class Now:
     def __init__(self, cfg, graph, *, baseline=None, archive=None):
         self.cfg, self.graph, self.memo = cfg, graph, {}
@@ -351,6 +373,19 @@ class Now:
             found = self.source_inputs[relative] = [identity, _source_dependency_facts(tree, relative, nodes)]
         return found[1]
 
+    @cached_property
+    def external_tops(self):
+        """Names also available on pytest's external pythonpath. Never import a package to look inside it."""
+        from ..structure.paths import project_code
+
+        roots = ((self.cfg.root / name).resolve() for name in _patterns(_pytest_options(self.cfg), 'pythonpath', []))
+        outside = [path for path in roots if path != self.cfg.root and not project_code(str(path), self.cfg.root)]
+        if not outside:
+            return set()
+        tops = {name.partition('.')[0] for name, in self.graph.con.execute('SELECT module FROM file') if name}
+        names = {name for name in tops if name.isidentifier()}
+        return set().union(*(_external_providers(path, names) for path in outside))
+
     def __call__(self, key):
         if key not in self.memo:
             kind, _, value = key.partition(':')
@@ -373,7 +408,11 @@ class Now:
                 digest = _digest('\n'.join(str(path.relative_to(base)) + ':' + file_digest(path)
                                           for path in sorted(base.rglob('*.py'))) + repr(context) + repr(packages))
             elif kind == 'listing':
-                digest = _digest('\n'.join(row[0] for row in self.graph.con.execute('SELECT path FROM file ORDER BY path')))
+                listing = '\n'.join(row[0] for row in self.graph.con.execute('SELECT path FROM file ORDER BY path'))
+                # A new provider can shadow a previously unambiguous project module without changing any project file.
+                if self.external_tops:
+                    listing += '\0' + '\0'.join(sorted(self.external_tops))
+                digest = _digest(listing)
             elif kind == 'authority':
                 from .sources import shared_archive
                 if self.archive is None:
@@ -676,6 +715,11 @@ def _file_dependencies(cfg, graph, relative, now, index):
             return result, pending, reasons
     pending.extend(imports.get(relative, ()))
     reasons.extend(unknown.get(relative, ()))
+    if now.external_tops:
+        for row in declarations.get(relative, ()):
+            name = row.get('module', '')
+            if not row.get('typing') and name in modules and name.partition('.')[0] in now.external_tops:
+                reasons.append(f'unverified external import {name} (also mapped in the project)')
     if raw.get('parse_error') or raw.get('unknown_dynamic_imports') or raw.get('star') or raw.get('getattr') or raw.get('syspath'):
         reasons.append('dynamic source boundary in ' + relative)
     try:
