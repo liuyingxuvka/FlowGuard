@@ -53,7 +53,10 @@ def test_removing_the_last_rule_cannot_bypass_the_history_check(tmp_path, capsys
     git(root, 'commit', '-qm', 'rule to preserve')
     (cfg.intent / 'policy.py').unlink()
     assert cli_fixture.check(cfg) == 1
-    assert 'rule removed without' in capsys.readouterr().out
+    for report in (capsys.readouterr().out, cli_fixture.last(root)):
+        assert 'rule removed without' in report and 'LIMIT' in report, report
+        assert 'restore the rule ID and its bindings' in report, report
+        assert 'supersedes=' not in report and 'retired=' not in report, report
 
 
 def test_partial_ordinary_pytest_preserves_complete_collection_without_false_red(tmp_path):

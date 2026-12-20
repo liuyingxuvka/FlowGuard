@@ -80,6 +80,11 @@ def test_removing_a_whole_rule_still_uses_the_rule_removal_report(shop):
     assert code == 1 and 'rule removed' in output and 'WINDOW' in output, output
     for report in (output, _cli_fixture.last(shop)):
         assert not _notices(report), report
+        assert 'restore the rule ID and its bindings' in report and 'source' in report, report
+        assert 'supersedes=' not in report and 'retired=' not in report, report
+    _write(shop, {POLICY: WINDOW + INSIDE + OUTSIDE})
+    code, output = _flowguard(shop, 'check')
+    assert code == 0 and 'rule removed' not in output, output
 
 
 def _compare_sources(root, before, after):

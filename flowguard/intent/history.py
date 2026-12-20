@@ -238,7 +238,8 @@ def check(cfg, base=None):
     red, notices = [], []
     for rid, rule in old['rules'].items():
         if rid not in new['rules']:
-            red.append(f'rule removed without supersedes= or retired=: {rid} ({rule["file"]})')
+            red.append(f'rule removed without preserving its ID: {rid} ({rule["file"]})'
+                       ' -> restore the rule ID and its bindings, then review its source (only rows can be retired)')
         else:
             notices.extend(_changes(rid, then.get(rid, ()), now.get(rid, ())))
     for rid in sorted(new['rules'].keys() - old['rules'].keys()):
