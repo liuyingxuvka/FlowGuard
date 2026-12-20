@@ -201,7 +201,7 @@ Adding an exception or removing an agreement comment can trigger `loosened`. It 
 Save the owner's exact words once with `python -m flowguard req add <file|-> --id R1`. Cite `R1 "exact words"` in `.flowguard/rules.toml` or `tests/intent/`. Verify authorship yourself. Exclude forwarded AI drafts.
 Use `known add - --act ask` with `--site`, `--why` and `--ask` for owner questions. `python -m flowguard show rules` lists the catalog and open items.
 
-For a local rule such as `rule.period`, put `# flowguard: rule period` above the smallest Python function it governs. Cite its source and give the test an independent expected result. Reserve `every_task = true` for instructions that apply to every task.
+Leave routine fixes unmarked. If an owner decision is easy to reverse by mistake, point to its rule. For an existing `rule.period`, put `# flowguard: rule period` above the smallest function it governs. Cite the source and test independently. Only universal instructions need `every_task = true`.
 
 <details>
 <summary>CLI details: recording owner choices, rule citations, and local cache</summary>
@@ -221,20 +221,19 @@ The file `.flowguard/cache/task.sqlite` keeps the task start, last runs, and int
 
 ### Reading the output
 
-Pipe the UTF-8 task verbatim to `python -m flowguard new-task -`. Check actual edits and callers.
+Pipe the UTF-8 task verbatim to `python -m flowguard new-task -` to rank hints.
+For a small tweak or awkward quoting, use `python -m flowguard new-task`. Check actual edits and callers.
 To look up a decision, use `show FILE:NAME`. Read sources and assertions. Run relevant linked tests. Links alone prove no coverage.
 If failure can affect a later step, test both together.
 Check sources before fixing missing or stale links.
 
-- Fix each `red` finding. Ordinary tests can fail independently. Report tool errors separately from test failures.
-  If FlowGuard cannot save its evidence, pytest can fail despite passing tests. Fix storage and rerun.
-- `before` and `known` describe existing issues and who decides. `before: standing backlog` counts historical structure issues and unreviewed production fallbacks. Leave unrelated cleanup to the owner.
-- Only the owner can approve a `loosened` agreement. Report each such warning and each `recorded` addition.
-- `changed` means a new result for a tested input. `impact` flags related code or decisions.
-- Inspect `not compared` and `not checked in this run`. Even on a passing run, test or inspect each gap. Say what you verified and what remains open.
-  For earlier gaps, use `show FILE --full`. Recheck affected behavior even if the message looks familiar.
+- Fix `red` failures. Report tool errors separately from test failures. A failed write can fail pytest despite passing tests. Fix storage and rerun.
+- `before` and `known` explain prior issues and who decides. `before: standing backlog` counts old structure issues and unreviewed production fallbacks. Leave unrelated files alone.
+- Report each `loosened` and `recorded` item. Only the owner can loosen agreements.
+- `changed` flags a different result for a tested input. `impact` names related code or decisions.
+- Even if tests pass, inspect or test every `not compared` and `not checked in this run` item. Report gaps. Recheck affected entries from `show FILE --full`.
 
-If you lack a name, try `show "what it decides"`. For cut output or `+N more`, use `python -m flowguard show --last`. Add `--full` for omitted test names.
+Try `show "what it decides"` for leads. For cut output or `+N more`, use `python -m flowguard show --last`. Add `--full` for omitted test names.
 
 Historical example of a clean closing line from 6.3
 

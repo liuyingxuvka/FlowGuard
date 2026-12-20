@@ -5,24 +5,25 @@
 
 ## Daily work
 
-1. First pipe the verbatim UTF-8 task to `python -m flowguard new-task -`. Never interpolate it into a shell
-   command. Read the brief. If unsafe, run `new-task` without the text. On 7.0 use `python -m flowguard new-task` and
-   upgrade the pin before refreshing instructions.
-2. To look up a decision, use `python -m flowguard show FILE:NAME`. Read linked rules, open
-   questions and assertions. Run relevant linked tests. If failure can affect a later step,
-   test both together. Check sources before fixing missing or stale links.
-   If needed, try `show "what it decides"`. Check quotes. `may apply` can miss paraphrases.
-   Task text only ranks hints and is never stored. Use `show rules` for the whole catalog.
-   Check actual edits and callers.
-3. Run ordinary tests. Use the closing block. For cut output, `+N more` or missing details,
-   use `python -m flowguard show --last`. Verify the run. Report tool errors separately from test failures.
-   A `red: session: FlowGuard internal error` identifies a tool failure. Check that before editing the project.
-   A failed evidence write can fail pytest even if all project tests pass. Fix storage and rerun.
-   Without tests, run `python -m flowguard check --static` and report gaps.
-4. Fix broken agreements. Test or inspect each unverified agreement, unchecked ledger file and item
-   `not checked in this run`. For earlier gaps use `show FILE --full`. Recheck affected work. Report what you verified and any gaps. Explain intended changes. Report every `loosened` and `recorded:` line,
-   including folded details. After `->` see what is known and who decides. Only the owner can loosen an
-   agreement. You choose when to raise an open question.
+1. In an enabled project read AGENTS.md. Pipe the verbatim UTF-8 task to `python -m flowguard new-task -`.
+   For a small tweak, awkward quoting or 7.0, use `python -m flowguard new-task`. Read the brief.
+   Never interpolate task text into a shell command. On 7.0 upgrade before refreshing instructions.
+2. Choose how to code. Leave routine fixes unmarked. [Check reuse](#reuse) when adding a path.
+3. Run ordinary tests. Fix broken agreements. Test or inspect each named unverified agreement,
+   unchecked ledger file and item `not checked in this run`. Report gaps, intended changes and
+   every `loosened` and `recorded:` line. Only the owner can loosen agreements.
+
+**When needed**
+
+- To look up a decision, use `python -m flowguard show FILE:NAME`. Use `show rules` for the whole catalog.
+  Task text only ranks hints and is never stored. `show "what it decides"` and `may apply` can miss paraphrases.
+  Check actual edits and callers. Read sources and assertions. Run relevant linked tests.
+  If failure can affect a later step, test both together. Check sources before fixing missing or stale links.
+- For cut output or `+N more`, use `python -m flowguard show --last`. Verify the run.
+  After `->` see who decides. Choose when to raise an open question. Recheck affected gaps from `show FILE --full`.
+  Report tool errors separately from test failures. A `red: session: FlowGuard internal error` or failed
+  evidence write can fail a run despite passing tests. Fix the tool or storage and rerun.
+  With no tests use `python -m flowguard check --static` and report gaps.
 
 `new-task` records the current Git commit. Later commits and uncommitted edits count toward this task until
 the next start. Outside Git there is no historical comparison. A passing run there cannot establish what
@@ -276,9 +277,10 @@ text = "Each late day after the third costs 2."
 source = 'R1 "Late days after the third cost 2 each."'
 ```
 
-- **For code**, place `# flowguard: rule late-fee` or `// flowguard: rule late-fee` directly above each
-  smallest function carrying the decision. Add a pointer when a new function takes on the decision.
-  A production pointer links code to words. A test pointer gives a name to look up. Neither executes a rule.
+- **For code**, use `same` for copies that must agree. Reserve pointers for key owner decisions easy to undo.
+  Place `# flowguard: rule late-fee` or `// flowguard: rule late-fee` above each smallest function carrying
+  that decision, including new ones. A code pointer links to words. A test pointer gives a name to look up.
+  Neither executes a rule.
   Only known entries take a `sites` key. An intent rule can cite `source='rule.late-fee'`.
 - **For every task**, add `every_task = true` only when everyone must follow the rule on every task.
   Otherwise omit the key. `init` generates an owner region in `AGENTS.md` between

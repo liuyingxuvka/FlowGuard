@@ -241,8 +241,27 @@ def test_skill_limits_modeling_and_points_to_one_local_guide():
     for instructions in (text, prompt, guide.read_text(encoding='utf-8')):
         assert 'new-task -' in instructions and 'verbatim' in instructions and 'UTF-8' in instructions
         assert '7.0' in instructions and 'new-task`' in instructions
+        assert '+N more' in instructions and 'Verify the run' in instructions
         assert 'Add `--full` for omitted test names' in instructions
         assert 'Use `show rules` for the whole catalog' in instructions
+
+
+def test_skill_keeps_daily_work_to_three_steps_and_reserves_marks_for_shared_or_surprising_decisions():
+    daily = (SKILL / 'SKILL.md').read_text(encoding='utf-8').split('## Daily work\n', 1)[1].split('\n## ', 1)[0]
+    assert re.findall(r'^([0-9]+)\. ', daily, re.M) == ['1', '2', '3']
+    assert 'Code your way' in daily and 'ordinary tests' in daily and '`red`' in daily
+    assert 'unverified' in daily and '`loosened`' in daily and '`recorded:`' in daily
+    for text in (daily, (SKILL / 'agents/openai.yaml').read_text(encoding='utf-8')):
+        assert 'AGENTS.md' in text and 'brief' in text
+        assert 'small tweak' in text and 'awkward quoting' in text
+        assert 'ordinary functions and routine fixes unmarked' in text
+        assert 'copies that must agree' in text and 'key owner decision' in text
+    for path in (ROOT / 'README.md', ROOT / 'README.zh-CN.md', ROOT / 'docs/intent-guide.md', SKILL / 'reference.md'):
+        text = path.read_text(encoding='utf-8')
+        assert '`python -m flowguard new-task`' in text and '`python -m flowguard new-task -`' in text, path
+        assert ('小改动' if path.name == 'README.zh-CN.md' else 'small tweak') in text, path
+        if path.name in ('README.md', 'README.zh-CN.md'):
+            assert text.index('`rule.period`') < text.index('`# flowguard: rule period`')
 
 
 def test_catalog_source_and_evidence_labels_are_explained_in_the_public_guides():

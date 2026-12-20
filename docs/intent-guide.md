@@ -19,8 +19,8 @@ Use this guide to interpret results and the limits of the evidence.
 ## Start a task
 
 Send the UTF-8 task verbatim on standard input to `python -m flowguard new-task -`. Never interpolate it into a
-shell command. Read the brief before editing. If no safe route for the text is available, use `new-task` alone.
-A project still using 7.0 needs the latter form. Upgrade its pin before refreshing its instructions.
+shell command. For a small tweak, awkward quoting or 7.0, use `python -m flowguard new-task` instead.
+Either way, read the brief before editing. Upgrade a 7.0 pin before refreshing project instructions.
 
 The task words order existing rule slots in this brief only. FlowGuard does not archive the task. A rule marked
 `may apply` shares words with the task or the cited excerpt. A paraphrase can miss it. Look up the exact
@@ -744,7 +744,9 @@ text = "Charge two per late day after day three."
 source = 'R1 "Late days after the third cost 2 each."'
 ```
 
-- Put `# flowguard: rule late-fee` or `// flowguard: rule late-fee` directly above the smallest governed
+- Leave ordinary functions and routine fixes unmarked. Use `same` for copies that must agree.
+  Reserve rule pointers for a key owner decision someone could easily undo by mistake.
+  Put `# flowguard: rule late-fee` or `// flowguard: rule late-fee` directly above the smallest governed
   production functions. Cover new functions when they take on the decision. Place the pointer above decorators.
   Multiple rule pointers can describe one declaration. A new unknown ID, ambiguous target or detached pointer
   can fail the check. A file name or broad module does not automatically cover later implementations.

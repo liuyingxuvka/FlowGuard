@@ -18,6 +18,8 @@
 - Keep rules for every task in the shared instructions. Give the brief the task verbatim. Look up
   precise links among code, tests, quoted sources and replacement requests in either direction.
   A pointer identifies the relevant decision. Only an actual check can establish a result.
+- Start a small edit without passing task text. Both forms print the brief. Text only ranks hints.
+  Ordinary functions and routine fixes need no markers.
 - Inspect the separate record of tests and incomplete runs. Retrieve folded findings and partial
   Vitest results. Inspect missed handlers on supported runtimes and review uncovered work.
 - Review changes to recorded examples, explanations and obligations in the test report. New

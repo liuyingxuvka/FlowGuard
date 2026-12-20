@@ -12,7 +12,7 @@ FlowGuard writes this list from .flowguard/rules.toml: change a rule there, not 
 <!-- flowguard:owner-end -->
 <!-- flowguard:start -->
 ## FlowGuard rules for the project agent
-1. Pipe each task verbatim to `python -m flowguard new-task -`. Read its brief before editing.
+1. Pipe the task verbatim to `python -m flowguard new-task -`. For a small tweak or awkward quoting, use `python -m flowguard new-task`. Read the brief before editing.
 2. Run the project's tests. FlowGuard prints last; when the output was cut, read it with `python -m flowguard show --last`. `python -m flowguard show NAME` explains any name.
 3. `red` means your change broke a recorded agreement: fix the code. An `except=`, a removed flowguard comment or a `.flowguard/known.toml` edit that clears it loosens the agreement, which is the owner's decision. Include every `loosened` and `recorded:` line in your report to the owner.
 4. `known` and `before` were there before your task; after `->` each line says what is known and who decides. `standing backlog` is non-blocking. Work on unrelated historical files only when the owner asks for that cleanup. You choose when to raise an open question with the owner.

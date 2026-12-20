@@ -2,16 +2,19 @@ interface:
   display_name: "FlowGuard"
   short_description: "Check a project first, then guard agreed behavior in tests"
   default_prompt: >-
-    Use $flowguard. On first use follow SKILL.md. Ask before installing. Check a temporary copy
-    and explain findings before asking to enable checks.
-    In an enabled project pipe the UTF-8 task verbatim to `python -m flowguard new-task -`.
-    On 7.0 use `new-task`. Read the brief. Check actual edits and callers.
-    To look up a decision, use `python -m flowguard show FILE:NAME`. Use `show rules` for the whole catalog.
-    Inspect the source and assertions. A link alone proves no coverage. Run relevant linked tests.
-    If failure can affect a later step, test both together. Check sources before fixing missing or stale links.
-    Run ordinary tests. If the closing block answers the question, use it. For cut output or missing details,
-    use `python -m flowguard show --last`. Verify the run. Add `--full` for omitted test names.
-    Report tool errors separately from test failures. Fix broken agreements. Inspect unverified items. Check who decides and raise open questions as needed.
+    Use $flowguard. On first use follow SKILL.md and ask before installing.
+    Inspect a temporary copy. Stop at the report unless the owner approves setup.
+    1. In an enabled project read AGENTS.md. Pipe the UTF-8 task verbatim to `python -m flowguard new-task -`.
+    For a small tweak, awkward quoting or 7.0, use `new-task` instead. Read the brief.
+    2. Code your way. Leave ordinary functions and routine fixes unmarked. Do not model the development task.
+    Mark only copies that must agree or a key owner decision easy to undo by mistake.
+    3. Run ordinary tests. Fix red failures and check named gaps in the closing block.
+    Only the owner can loosen agreements. Report all loosened and recorded items. Archive only owner words.
+
+    Use these checks as needed. For cut output or `+N more`, use `python -m flowguard show --last`. Verify the run. Add `--full` for omitted test names.
+    To look up a decision, use `show FILE:NAME`. Use `show rules` for the whole catalog.
+    Check actual edits and callers. Check sources before fixing missing or stale links.
+    A link alone proves no coverage. Read assertions. Run relevant linked tests.
+    If failure can affect a later step, test both together.
     Runs without source changes can show a nonblocking standing backlog.
-    Record lasting agreements when discovered. Do not model the development task.
-    Archive only owner words. Only the owner can loosen agreements. Report all loosened and recorded items.
+    Check who decides. Report tool errors separately from test failures.

@@ -28,9 +28,8 @@ description: Give a coding AI a read-only project check and guard agreements in 
    python -m flowguard --root "PATH_TO_COPY" check --static --all
    ```
 
-   Explain checks and up to three verified risks plainly.
-   Same-name and shared-write findings are leads. No Git baseline here. Static checks cannot prove test coverage.
-   Delete the copy.
+   Delete the copy. Explain up to three verified risks plainly. Same-name and shared-write findings are leads.
+   No Git baseline or coverage proof here. Stop at the report unless the owner wants setup.
 
 3. Preview `python -m flowguard show AGENTS.md`. List changes using the [inventory](reference.md#setup-write-inventory),
    including ledger, caches and resolved link targets. Get owner approval. Run `python -m flowguard init`
@@ -39,27 +38,28 @@ description: Give a coding AI a read-only project check and guard agreements in 
 
 ## Daily work
 
-Read AGENTS.md. Pipe the UTF-8 task verbatim to `python -m flowguard new-task -`. On 7.0 use `new-task`.
-Read the brief. Check actual edits and callers. To look up a decision, use `show FILE:NAME`.
-Use `show rules` for the whole catalog. Read sources and assertions. A link alone proves no coverage.
-Run relevant linked tests. If failure can affect a later step, test both together.
-Check sources before fixing missing or stale links. For handoffs use a trusted `--flowguard-base REV`.
+1. **Read AGENTS.md and the brief.** Pipe the UTF-8 task verbatim to `python -m flowguard new-task -`.
+   For a small tweak, awkward quoting or 7.0, use `python -m flowguard new-task` instead.
+2. **Code your way.** Leave ordinary functions and routine fixes unmarked. Do not model the development task.
+   Mark only copies that must agree (`same`) or a key owner decision easy to reverse by mistake (`rule`).
+3. **Run ordinary tests.** Read the closing block. Fix `red` failures and check named unverified items.
+   Only the owner can loosen agreements. Report every `loosened` and `recorded:` line.
 
-Run ordinary tests. With none, use `python -m flowguard check --static` and report gaps.
-Use the closing block. For cut output or `+N more`, use `python -m flowguard show --last`. Verify the run.
-Add `--full` for omitted test names. Fix broken agreements. Report tool errors separately from test failures.
-Runs without source changes can show a nonblocking standing backlog. Leave unrelated old files alone.
+## When needed
 
-Check named gaps in agreements and ledger files, including `not checked in this run`. Report gaps.
-For prior gaps see `show FILE --full`. JS/TS rules need the Vitest adapter and sync calls (up to 20 distinct JSON inputs per function).
-`not compared` is not success. Check who decides. Only the owner can loosen agreements. Report every `loosened` and `recorded:` line.
-Test local fixes normally. Do not model the development task. For new paths, [check reuse](reference.md#reuse).
-If needed try `show "what it decides"`. Test independent rules in real context.
-Archive only owner words. Credit AI handoffs to AI. Ask before sharing project data. [Reference](reference.md).
+- To look up a decision, use `show FILE:NAME`. Use `show rules` for the whole catalog
+  or `show "what it decides"` for leads. Check actual edits and callers. [Check reuse](reference.md#reuse).
+- A link alone proves no coverage. Read assertions. Run relevant linked tests.
+  If failure can affect a later step, test both together. Check sources before fixing missing or stale links.
+- For cut output or `+N more`, use `python -m flowguard show --last`. Verify the run.
+  Add `--full` for omitted test names. Report tool errors separately from test failures.
+  `not compared` is not success. With no tests use `python -m flowguard check --static` and report gaps.
+  Runs without source changes can show a nonblocking standing backlog. Check who decides.
+- For handoffs use a trusted `--flowguard-base REV`. Archive only owner words. Credit AI drafts to AI. Ask before sharing data.
 
-- [Mark agreements](reference.md#agreement-comments) or [write independent rules](reference.md#intent-rules-and-real-context).
-- [Record decisions](reference.md#owner-rules-and-open-items) or [document fallbacks](reference.md#sources-and-fallback-reasons).
-- [Inspect results](reference.md#inspecting-a-result) or [report feedback](reference.md#feedback-and-new-releases).
+[Reference](reference.md) · [Independent rules in context](reference.md#intent-rules-and-real-context) ·
+[Mark agreements](reference.md#agreement-comments) · [Decisions](reference.md#owner-rules-and-open-items) ·
+[Results](reference.md#inspecting-a-result) · [Feedback](reference.md#feedback-and-new-releases).
 
 ## Developer
 

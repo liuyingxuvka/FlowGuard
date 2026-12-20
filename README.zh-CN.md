@@ -198,7 +198,7 @@ FlowGuard 核验登记和所引用的文字，是否批准仍由你决定。
 用 `python -m flowguard req add <file|-> --id R1` 存一次原话，在 `.flowguard/rules.toml` 或 `tests/intent/` 引用 `R1 "原话"`。须自行核实作者，排除转发的 AI 拟稿。
 需要主人决定的事用 `known add - --act ask` 配合 `--site`、`--why`、`--ask` 记录。`python -m flowguard show rules` 可查规则和待定项。
 
-局部规则如 `rule.period`，把 `# flowguard: rule period` 写在直接负责的最小 Python 函数上方。规则标明出处，测试独立写明预期结果。只有每个任务都适用的要求才加 `every_task = true`。
+常规修错不贴标记。对主人拍板、容易误改的关键决定，可在代码旁指明出处。比如已有 `rule.period` 时，在直接负责的最小函数上方写 `# flowguard: rule period`。规则引用原话，测试独立写明预期。仅通用要求加 `every_task = true`。
 
 <details>
 <summary>命令细节：记录主人选项、引文核验与本地缓存清理</summary>
@@ -218,19 +218,18 @@ FlowGuard 核验登记和所引用的文字，是否批准仍由你决定。
 
 ### 读懂结尾块
 
-把任务原文用 UTF-8 传给 `python -m flowguard new-task -`。核对实际改动和调用方。
+原文用 UTF-8 传给 `python -m flowguard new-task -` 可调整提示顺序。
+小改动或原文不便传入时用 `python -m flowguard new-task`。核对实际改动和调用方。
 需要查相关决定时，用 `show FILE:NAME` 查依据。运行与改动有关的测试，看测试核对了什么，别只看名称。失败可能影响下一步时，连着测。
 联系缺失或失效时，核实依据后再补上或修正联系。
 
-- 逐条修复 `red` 点出的问题。普通测试也能单独失败。工具出错和项目测试失败要分开汇报。
-  FlowGuard 存不下核验依据时，即使项目测试全过，整次检查也可能失败。修复存储后重跑。
-- `before` 和 `known` 说明已有问题和谁来决定。`before: standing backlog` 汇总历史结构隐患和未审查的生产异常兜底。无关旧账由主人安排清理。
-- 放宽约定须主人同意。逐条汇报 `loosened` 提示和 `recorded` 新增记录。
-- `changed` 表示同一测试输入得到新结果。`impact` 提醒复核相关代码或决定。
-- 即使测试通过，也要逐项核查 `not compared` 和 `not checked in this run`，说明查实和待查的部分。
-  用 `show FILE --full` 看上次缺了哪些证据。本次涉及的要复查。
+- 修复 `red`。工具出错和项目测试失败要分开汇报。测试全过时，写入失败也会让 pytest 报错。修复存储后重跑。
+- `before` 和 `known` 说明旧问题及谁决定。`before: standing backlog` 统计遗留结构问题和未复核的生产兜底。无关文件不动。
+- 逐条汇报 `loosened` 和 `recorded`。只有主人能放宽约定。
+- `changed` 指同一输入结果变了，`impact` 指出相关代码或决定。
+- 测试全过也要逐项核查 `not compared` 和 `not checked in this run`，汇报缺口。用 `show FILE --full` 复查相关旧项。
 
-可用 `show "what it decides"` 找线索。遇截断或 `+N more` 用 `python -m flowguard show --last`，加 `--full` 看省略的测试名。
+用 `show "what it decides"` 找线索。遇截断或 `+N more` 用 `python -m flowguard show --last`，加 `--full` 看省略的测试名。
 
 6.3 版无异常时的历史示例
 
