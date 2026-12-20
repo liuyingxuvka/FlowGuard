@@ -679,6 +679,169 @@ def test_ledger_init_refuses_when_the_project_keeps_its_own_handler_list(tmp_pat
     assert init(tmp_path)[0].startswith('FlowGuard fallback ledger created')
 
 
+MAP_LIST = '''
+from contextlib import closing
+from pathlib import Path
+from flowguard.structure import build
+
+ALLOWED = {"app.py:lookup:KeyError": 1}
+
+def test_allowed():
+    with closing(build(Path(__file__).parents[1])) as graph:
+        keys = [f"{r['file']}:{r['node'].split(':')[-1]}:{r['type']}"
+                for r in graph.handlers() if r["non_raising"]]
+    assert {key: keys.count(key) for key in keys} == ALLOWED
+'''
+
+MAP_LIST_WITH_REASONS = '''
+from contextlib import closing
+from pathlib import Path
+
+ALLOWED = {"app.py:lookup:KeyError": (1, "missing keys return None unless strict")}
+
+def inventory():
+    from flowguard.structure import build as scan
+    found = {}
+    with closing(scan(Path(__file__).parents[1])) as source:
+        for row in source.handlers():
+            if row["non_raising"]:
+                key = f"{row['file']}:{row['node'].partition(':')[2]}:{row['type']}"
+                found[key] = found.get(key, 0) + 1
+    return found
+
+def test_counts():
+    actual = inventory()
+    expected = {key: count for key, (count, reason) in ALLOWED.items()}
+    assert actual == expected
+'''
+
+
+@pytest.mark.parametrize('policy', [MAP_LIST, MAP_LIST_WITH_REASONS], ids=['direct', 'helper'])
+def test_ledger_init_leaves_an_existing_map_handler_inventory_alone(tmp_path, policy):
+    write(tmp_path, 'app.py', LOOKUP)
+    write(tmp_path, 'tests/test_policy.py', policy)
+    started = cli(tmp_path, 'ledger', 'init')
+    assert started.returncode == 2, started.stdout + started.stderr
+    assert 'already keeps its own handler list in tests/test_policy.py' in started.stderr
+    assert not (tmp_path / ledger.LEDGER).exists()
+    assert not (load_config(tmp_path).cache / ledger.INIT_RECORD).exists()
+    assert (tmp_path / 'tests/test_policy.py').read_text(encoding='utf-8') == policy
+
+
+@pytest.mark.parametrize('policy', [
+    MAP_LIST.split('def test_allowed')[0],
+    MAP_LIST.replace('{"app.py:lookup:KeyError": 1}', '{}'),
+    MAP_LIST.replace('from flowguard.structure import build', 'from events import build'),
+    MAP_LIST.replace('graph.handlers()', 'events.handlers()'),
+    MAP_LIST.replace('        keys =', '        graph = events\n        keys ='),
+    MAP_LIST.replace('if r["non_raising"]', 'if r["file"]'),
+    MAP_LIST.replace('''f"{r['file']}:{r['node'].split(':')[-1]}:{r['type']}"''', '"app.py:lookup:KeyError"'),
+    MAP_LIST_WITH_REASONS.replace('found[key] = found.get(key, 0) + 1', 'found["app.py:lookup:KeyError"] = row["line"] + 1'),
+    MAP_LIST_WITH_REASONS.replace('found[key] =', 'key = "app.py:lookup:KeyError"\n                found[key] ='),
+    MAP_LIST.replace('keys.count(key) for key in keys', 'keys.count("unknown") for key in ALLOWED'),
+    MAP_LIST.replace(' == ALLOWED', ' == {}'),
+    MAP_LIST.replace('{key: keys.count(key) for key in keys} == ALLOWED', 'set(keys) == set(ALLOWED)'),
+], ids=['list-only', 'no-list', 'unrelated-builder', 'unrelated-handlers', 'reassigned', 'other-rows',
+        'total-only', 'different-metric', 'constant-key', 'different-count', 'unused-list', 'keys-only'])
+def test_ledger_init_requires_a_map_scan_and_count_check_against_the_list(tmp_path, policy):
+    write(tmp_path, 'app.py', LOOKUP)
+    write(tmp_path, 'tests/test_policy.py', policy)
+    init(tmp_path)
+    assert tomllib.loads((tmp_path / ledger.LEDGER).read_text(encoding='utf-8'))['app.py:lookup:KeyError']['count'] == 1
+    assert json.loads((load_config(tmp_path).cache / ledger.INIT_RECORD).read_text(encoding='utf-8')) == {
+        'legacy': {'app.py:lookup:KeyError': 1}}
+
+
+TUPLE_POLICY = '''
+import ast
+from collections import Counter
+from pathlib import Path
+
+ALLOWED = {("app.py", "lookup", "KeyError"): (1, "missing key")}
+
+def counts():
+    tree = ast.parse(Path("src/app.py").read_text())
+    return [("app.py", fn.name, h.type.id) for fn in tree.body for node in ast.walk(fn)
+            if isinstance(node, ast.Try) for h in node.handlers]
+
+def problems(rows, allowed):
+    found = Counter(rows)
+    expected = Counter({key: count for key, (count, reason) in allowed.items()})
+    return [key for key in found.keys() | expected.keys() if found[key] != expected[key]]
+
+def test_allowed():
+    assert problems(counts(), ALLOWED) == []
+'''
+
+SHARED_POLICY = '''
+from collections import Counter, namedtuple
+
+Entry = namedtuple("Entry", ("reason", "count"))
+
+ALLOWED = {"src/app.py:lookup:KeyError": Entry("missing key", count=1)}
+
+def key(row):
+    return f"{row['file']}:{row['node'].partition(':')[2]}:{row['type']}"
+
+def rows(graph):
+    return [r for r in graph.handlers() if r["non_raising"]]
+
+def counts(graph):
+    return dict(Counter(key(r) for r in rows(graph)))
+'''
+
+SHARED_TEST = '''
+from contextlib import closing
+from pathlib import Path
+from flowguard.structure import build
+from tests.policy import ALLOWED, counts
+
+def inventory():
+    with closing(build(Path(__file__).parents[1])) as graph:
+        return counts(graph)
+
+def test_allowed():
+    found = inventory()
+    assert found == {key: entry.count for key, entry in ALLOWED.items()}
+'''
+
+
+@pytest.mark.parametrize('policy,test,overlap', [
+    (TUPLE_POLICY, '', True),
+    (SHARED_POLICY, SHARED_TEST, True),
+    (TUPLE_POLICY.replace('found = Counter(rows)', 'found = Counter(allowed.keys())'), '', False),
+    (SHARED_POLICY.replace('Counter(key(r) for r in rows(graph))', 'Counter(ALLOWED.keys())'), SHARED_TEST, False),
+    (TUPLE_POLICY.replace('isinstance(node, ast.Try)', 'isinstance(node, Event)').replace('node.handlers]', 'node.handlers()]'), '', False),
+], ids=['tuple', 'imported', 'ignores-rows', 'ignores-map', 'unrelated-method'])
+def test_ledger_init_only_blocks_a_counter_using_the_scanned_rows(tmp_path, policy, test, overlap):
+    write(tmp_path, 'src/app.py', LOOKUP)
+    write(tmp_path, 'tests/__init__.py', '')
+    file = 'tests/policy.py' if test else 'tests/test_policy.py'
+    write(tmp_path, file, policy)
+    if test:
+        write(tmp_path, 'tests/test_policy.py', test)
+    if not overlap:
+        init(tmp_path)
+        assert list(tomllib.loads((tmp_path / ledger.LEDGER).read_text(encoding='utf-8'))) == ['src/app.py:lookup:KeyError']
+        return
+    # Some handlers can fall outside the native list. Do not claim identical scope.
+    write(tmp_path, 'tests/support.py', SWALLOW)
+    with pytest.raises(ValueError, match=file) as exc:
+        init(tmp_path)
+    assert 'scope' in str(exc.value)
+    assert not (tmp_path / ledger.LEDGER).exists()
+    assert not (load_config(tmp_path).cache / ledger.INIT_RECORD).exists()
+
+
+def test_ledger_init_keeps_a_separate_scope_independent(tmp_path):
+    write(tmp_path, 'app.py', LOOKUP)
+    write(tmp_path, 'other.py', LOOKUP)
+    write(tmp_path, 'tests/test_policy.py', MAP_LIST.replace('if r["non_raising"]', 'if r["non_raising"] and r["file"] == "app.py"'))
+    write(tmp_path, 'pyproject.toml', '[tool.flowguard.ledger]\npaths = ["other.py"]\n')
+    init(tmp_path)
+    assert list(tomllib.loads((tmp_path / ledger.LEDGER).read_text(encoding='utf-8'))) == ['other.py:lookup:KeyError']
+
+
 def test_the_scan_scope_is_every_mapped_file_unless_configured(tmp_path):
     write(tmp_path, 'app.py', LOOKUP)
     write(tmp_path, 'scripts/tool.py', LOOKUP)

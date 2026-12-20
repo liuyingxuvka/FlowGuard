@@ -48,7 +48,7 @@ import re
 from time import perf_counter
 import tomllib
 
-from flowguard.map.common import MapError, document_text, git_blob, glob_match, normalize_newlines, timed_step
+from flowguard.map.common import MapError, document_text, git_blob, glob_match, normalize_newlines, read_source, timed_step
 from flowguard.structure.readers.registry import ECMA, language_for
 
 LEDGER = '.flowguard/ledger.toml'
@@ -87,7 +87,7 @@ HEADER = f"""# FlowGuard fallback ledger: each entry records a function's handle
 # contextlib.suppress(T) of named types is listed like except T: pass. Bare except, except Exception/BaseException, suppress of Exception/BaseException or of no type,
 # warning filters, return/break/continue in finally, and __exit__ methods that may return a truthy value cannot be newly registered: fix the code.
 """
-# A handler list a project already keeps as a test: string keys "path.py:function:caught" next to an AST
+# A handler list a project already keeps as a test: string keys "path.py:function:caught" next to a
 # handler scan. Recognised by content, never by file name.
 OWN_LIST_KEY = re.compile(r'''["'][\w./-]*\.py:[A-Za-z_<][\w.<>]*:[^"'\n]+["']''')
 
@@ -1367,13 +1367,151 @@ def extra_lines(result):
     return lines
 
 
-def own_list_tests(cfg, graph):
-    """Project files that already keep their own handler list (keys "file.py:function:caught" beside an AST
-    handler scan). Recognised by content."""
-    candidates = sorted({row['file'] for row in graph.calls(include_reads=True, language='python')
-                         if row['resolved'] == 'ast.ExceptHandler'})
-    return [file for file in candidates
-            if OWN_LIST_KEY.search((cfg.root / file).read_text(encoding='utf-8-sig'))]
+def _overlapping_lists(tree, found):
+    """Literal per-handler counts shared with this scan. Relative keys must identify a unique handler."""
+    from flowguard.map.common import literal_value
+    for stmt in tree.body:
+        match stmt:
+            case ast.Assign([ast.Name(name)], ast.Dict(keys, values)) | ast.AnnAssign(ast.Name(name), _, ast.Dict(keys, values)):
+                pass
+            case _:
+                continue
+        for key, value in zip(keys, values, strict=True):
+            parts = literal_value(key)
+            if isinstance(parts, tuple) and len(parts) == 3 and all(isinstance(p, str) for p in parts):
+                suffix = '/' + ':'.join(parts)
+                matches = [k for k in found if ('/' + k).endswith(suffix)]
+                parts = matches[0] if len(matches) == 1 else None
+            if not isinstance(parts, str) or parts not in found or not OWN_LIST_KEY.fullmatch(repr(parts)):
+                continue
+            if isinstance(value, ast.Tuple) and value.elts:
+                value = value.elts[0]
+            if isinstance(value, ast.Call):
+                value = next((kw.value for kw in value.keywords if kw.arg == 'count'), None)
+            count = literal_value(value)
+            if type(count) is int and count == len(found[parts]):
+                yield name
+                break
+
+
+def _counter_helpers(tree, uses):
+    """Require a Counter reading the helper's input. Counting the declared list alone is insufficient."""
+    sites = {(r['line'], r['text']) for r in uses if r['resolved'] == 'collections.Counter' and not r.get('read')}
+    if not sites:
+        return
+    for fn in tree.body:
+        if not isinstance(fn, ast.FunctionDef) or not fn.args.args:
+            continue
+        for call in ast.walk(fn):
+            if not isinstance(call, ast.Call) or not call.args or (call.lineno, ast.unparse(call.func)) not in sites:
+                continue
+            if any(isinstance(n, ast.Name) and n.id == fn.args.args[0].arg for n in ast.walk(call.args[0])):
+                yield fn.name
+                break
+
+
+def _checks_counts(tree, calls, lists, counters):
+    """Match an equality against an inventory, directly or through a local counting function."""
+    from flowguard.structure.extract import own_nodes
+
+    def resolved(call):
+        return calls.get((call.lineno, ast.unparse(call.func))) if isinstance(call, ast.Call) else None
+
+    def scan(loop, body):
+        match loop.target, loop.iter:
+            case ast.Name(row), ast.Call(ast.Attribute(ast.Name(name), 'handlers')) if names.get(name) == 'map':
+                fields = {n.slice.value for n in ast.walk(body) if isinstance(n, ast.Subscript)
+                          and isinstance(n.value, ast.Name) and n.value.id == row and isinstance(n.slice, ast.Constant)}
+                return {'file', 'node', 'type', 'non_raising'} <= fields
+        return False
+
+    def source(expr):
+        match expr:
+            case ast.Name(name):
+                return names.get(name)
+            case ast.Call() if resolved(expr) == 'flowguard.structure.build':
+                return 'map'
+            case ast.Call(args=[ast.Name(name)]) if resolved(expr) in counters and names.get(name) == 'map':
+                return 'counts'
+            case ast.Call(ast.Name(helper)):
+                return ('call', helper)
+            case ast.ListComp(generators=[loop]) if scan(loop, expr):
+                return 'keys'
+            case ast.JoinedStr() if any(isinstance(n, ast.Name) and names.get(n.id) == 'row' for n in ast.walk(expr)):
+                return 'key'
+            case ast.DictComp(ast.Name(key), ast.Call(ast.Attribute(ast.Name(keys), 'count'), [ast.Name(arg)])):
+                if key == arg and names.get(keys) == 'keys':
+                    return 'counts'
+            case ast.DictComp(generators=[ast.comprehension(_, ast.Call(ast.Attribute(ast.Name(name), 'items')))]):
+                if names.get(name) == 'inventory':
+                    return 'inventory'
+
+    producers, compared = {'counts'}, set()
+    for fn in tree.body:
+        if not isinstance(fn, ast.FunctionDef):
+            continue
+        names = dict.fromkeys(lists, 'inventory')
+        for node in own_nodes(fn.body):
+            match node:
+                case ast.withitem(ast.Call(args=[call]) as cm, ast.Name(name)) if resolved(cm) == 'contextlib.closing':
+                    names[name] = source(call)
+                case ast.Assign([ast.Name(name)], value) | ast.AnnAssign(ast.Name(name), _, value):
+                    names[name] = source(value)
+                case ast.For() if scan(node, node):
+                    names[node.target.id] = 'row'
+                case ast.Assign([ast.Subscript(ast.Name(name), ast.Name(key))], value):
+                    if names.get(key) == 'key' and ast.unparse(value) == f'{name}.get({key}, 0) + 1':
+                        names[name] = 'counts'
+                case ast.Return(value) if source(value) == 'counts':
+                    producers.add(('call', fn.name))
+                case ast.Assert(ast.Compare(left, [ast.Eq()], [right])):
+                    for side in (left, right):
+                        if resolved(side) in counters and len(side.args) == 2 and source(side.args[1]) == 'inventory':
+                            return True
+                    sides = {source(left), source(right)}
+                    if 'inventory' in sides:
+                        compared.update(sides)
+    return not producers.isdisjoint(compared)
+
+
+def own_list_tests(cfg, graph, found=None):
+    """Check the scanner's module and tests importing a matching inventory from it."""
+    if found is None:
+        found, _ = fallbacks(cfg, graph)
+    rows = graph.calls(include_reads=True, language='python')
+    by_file = {}
+    for row in rows:
+        by_file.setdefault(row['file'], []).append(row)
+    own = []
+    for file, uses in sorted(by_file.items()):
+        legacy = any(r['resolved'] == 'ast.ExceptHandler' for r in uses)
+        if not legacy and not any(r['text'].endswith('.handlers') for r in uses):
+            continue
+        source = read_source(cfg.root / file)
+        if legacy and OWN_LIST_KEY.search(source):
+            own.append(file)
+            continue
+        tree = ast.parse(source)
+        lists = set(_overlapping_lists(tree, found))
+        if not lists:
+            continue
+        module = uses[0]['node'].partition(':')[0]
+        counters = set(_counter_helpers(tree, uses))
+        imports = {module + '.' + name for name in lists}
+        clients = {r['file'] for r in rows if r['resolved'] in imports}
+        for client in clients | {file}:
+            calls = {(r['line'], r['text']): r['resolved'] for r in by_file[client] if not r.get('read')}
+            if client == file:
+                test, names = tree, lists
+                helpers = counters if any(r['resolved'] == 'ast.Try' for r in uses) else set()
+            else:
+                test = ast.parse(read_source(cfg.root / client))
+                names = {r['text'] for r in by_file[client] if r['resolved'] in imports}
+                helpers = {module + '.' + name for name in counters}
+            if _checks_counts(test, calls, names, helpers):
+                own.append(file)
+                break
+    return own
 
 
 def render_ledger(found) -> str:
@@ -1388,12 +1526,12 @@ def init(cfg, graph):
     ledger = path(cfg)
     if ledger.exists():
         raise ValueError(f'{LEDGER} already exists; edit its entries instead of starting it again')
-    own = own_list_tests(cfg, graph)
+    found, unread = fallbacks(cfg, graph)
+    own = own_list_tests(cfg, graph, found)
     if own:
         raise ValueError(f'this project already keeps its own handler list in {", ".join(own)}; '
-                         'the ledger would be a second list for the same job. Choose one: keep that test '
-                         '(no ledger is needed), or move its entries into the ledger and delete the test before ledger init')
-    found, unread = fallbacks(cfg, graph)
+                         'a second list can duplicate entries even when the scope differs. Choose one list for '
+                         'the shared handlers and review the remaining scope before migrating. No ledger was created.')
     ledger.parent.mkdir(parents=True, exist_ok=True)
     ledger.write_text(render_ledger(found), encoding='utf-8', newline='\n')
     cfg.cache.mkdir(parents=True, exist_ok=True)
