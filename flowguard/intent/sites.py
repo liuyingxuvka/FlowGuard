@@ -8,7 +8,6 @@ import inspect
 import linecache
 import sys
 import types
-import textwrap
 from contextlib import contextmanager
 from dataclasses import dataclass
 from threading import Lock
@@ -60,6 +59,10 @@ def transport(codes):
 
 class NotMutable(Exception):
     pass
+
+
+class TraceConflict(NotMutable):
+    """A project owns its live code. Report the observation gap even on unchanged agreements."""
 
 
 def resolve(target: str):
@@ -167,7 +170,14 @@ def _parse(fn):
         lines = linecache.getlines(code.co_filename, fn.__globals__)
         if not 0 < code.co_firstlineno <= len(lines) or not text.startswith(lines[code.co_firstlineno - 1]):
             raise _elsewhere(fn)
-        tree = ast.parse(textwrap.dedent(text))
+        # Removing indentation also rewrites multiline string contents, even blank
+        # lines inside a module-level literal. Parse the exact block in its own columns.
+        if text.startswith((' ', '\t', '\f')):
+            tree = ast.parse('if True:\n' + text)
+            tree.body = tree.body[0].body
+            ast.increment_lineno(tree, -1)
+        else:
+            tree = ast.parse(text)
     except (OSError, SyntaxError):
         _imported(fn)       # the file was saved while it was read
         raise
@@ -185,20 +195,21 @@ def _hook_code(tree, source):
     # Read the inner code without evaluating defaults, annotations or imports.
     flags = source.co_flags & __future__.annotations.compiler_flag
     module = compile(tree, source.co_filename, 'exec', flags=flags, dont_inherit=True)
-    return next(item for item in module.co_consts if isinstance(item, types.CodeType))
+    code = next(item for item in module.co_consts if isinstance(item, types.CodeType))
+    if getattr(tree.body[0], 'type_params', ()):
+        # Python 3.12+ wraps a generic function in a scope that builds its type parameters.
+        code = next(item for item in code.co_consts
+                    if isinstance(item, types.CodeType) and item.co_name == source.co_name)
+    # Extracting a closure-free local definition removes its enclosing scope.
+    if source.co_flags & inspect.CO_NESTED and '<locals>' in source.co_qualname:
+        code = code.replace(co_flags=code.co_flags | inspect.CO_NESTED)
+    return code
 
 
 def _match_body(tree, fdef, fn, source):
     """A traced call stays in this frame. Never run a body that differs from the live one."""
     if any(value is source for value in tuple(fn.__globals__.values())):
-        raise NotMutable("the module keeps the function's code object, so its identity must not change")
-    first = linecache.getline(source.co_filename, source.co_firstlineno, fn.__globals__)
-    indent = len(first) - len(first.lstrip())
-    for node in ast.walk(tree):
-        if hasattr(node, 'col_offset'):
-            node.col_offset += indent
-        if getattr(node, 'end_col_offset', None) is not None:
-            node.end_col_offset += indent
+        raise TraceConflict("the module keeps the function's code object, so its identity must not change")
     fdef.lineno = 1  # the first decorator, when present
     ast.increment_lineno(tree, source.co_firstlineno - 1)
     receivers = {n.func.value.id for n in ast.walk(fdef) if isinstance(n, ast.Call)
@@ -213,7 +224,7 @@ def _match_body(tree, fdef, fn, source):
         if names:
             tree.body.append(ast.fix_missing_locations(ast.Import(names)))
     if _hook_code(tree, source) != source:
-        raise NotMutable('the live function differs from its source; cannot preserve project tracing')
+        raise TraceConflict('the live function differs from its source; cannot preserve project tracing')
 
 
 def _original_constants(code, source):
@@ -223,7 +234,7 @@ def _original_constants(code, source):
     constants = tuple(c if c is True or c is None else next(original, c) for c in code.co_consts)
     restored = code.replace(co_consts=constants)
     if restored != code or next(original, None) is not None:
-        raise NotMutable('the hook cannot preserve the original constants')
+        raise TraceConflict('the hook cannot preserve the original constants')
     return restored
 
 

@@ -275,7 +275,8 @@ def result(x):
         function(0)
 
 
-def test_project_that_keeps_a_reference_to_its_code_keeps_the_same_identity(tmp_path):
+@pytest.mark.parametrize('edited', [True, False])
+def test_project_that_keeps_a_reference_to_its_code_keeps_the_same_identity(tmp_path, edited):
     from tests.intent_engine.test_plugin import run
     write(tmp_path, 'pyproject.toml', '[tool.pytest.ini_options]\npythonpath = ["."]\n')
     write(tmp_path, 'model.py', '''\
@@ -306,7 +307,115 @@ def test_direct_caller():
     git(tmp_path, 'init', '-q', '-b', 'main')
     git(tmp_path, 'add', '.')
     git(tmp_path, 'commit', '-qm', 'record original function')
-    write(tmp_path, 'model.py', (tmp_path / 'model.py').read_text().replace('x > 0', 'x >= 1'))
+    if edited:
+        write(tmp_path, 'model.py', (tmp_path / 'model.py').read_text().replace('x > 0', 'x >= 1'))
     result = run(tmp_path)
     assert result.returncode == 0 and '1 passed' in result.stdout, result.stdout + result.stderr
     assert 'not compared:' in result.stdout and 'code object' in result.stdout, result.stdout
+
+
+def test_method_recording_preserves_literal_whitespace_and_source_columns(tmp_path):
+    import sys
+    from flowguard.intent.runtime import Runtime
+    from tests.intent_engine.test_hook_source import load
+
+    path = tmp_path / 'stock.py'
+    write(tmp_path, 'stock.py', '''\
+class Stock:
+    @staticmethod
+    def allowed(n):
+        """Maximum size.
+
+        Keep batches small.
+        """
+        return n <= 8
+
+    @staticmethod
+    def label(n):
+        return """Order
+        quantity: """ + str(n)
+
+    @staticmethod
+    def receipt(n):
+        return """Receipt
+No: """ + str(n)
+''')
+    stock = load(path).Stock
+    for fn, expected in [(stock.allowed, False), (stock.label, 'Order\n        quantity: 9'),
+                         (stock.receipt, 'Receipt\nNo: 9')]:
+        runtime = Runtime(tmp_path, previous={})
+        original = fn.__code__
+
+        def observed():
+            events = []
+
+            def watch(frame, event, arg):
+                if frame.f_code.co_filename == str(path):
+                    events.append((event, frame.f_lineno, arg))
+                return watch
+
+            previous = sys.gettrace()
+            sys.settrace(watch)
+            try:
+                assert fn(9) == expected
+            finally:
+                sys.settrace(previous)
+            return events
+
+        native = observed()
+        assert native[-1][0] == 'return' and native[-1][2] == expected
+        with runtime.hook(fn, name='ORDER'):
+            assert fn(9) == expected
+            actual = observed()
+            assert actual == native, (actual, native)
+        assert fn.__code__ is original
+        assert len(runtime.readings) == 1
+
+
+def test_recording_takes_the_function_body_without_rerunning_type_parameters(tmp_path):
+    import sys
+    from flowguard.intent.runtime import Runtime
+    from tests.intent_engine.test_hook_source import load
+
+    signature = 'pick[T](v: T) -> T' if sys.version_info >= (3, 12) else 'pick(v: int) -> int'
+    write(tmp_path, 'choose.py', f'def {signature}:\n    return v\n')
+    fn = load(tmp_path / 'choose.py').pick
+    original = fn.__code__
+    runtime = Runtime(tmp_path, previous={})
+    with runtime.hook(fn, name='PICK'):
+        assert fn(5) == 5
+    assert len(runtime.readings) == 1 and fn.__code__ is original
+
+
+def test_blank_line_in_a_multiline_string_cannot_hide_a_real_disagreement(tmp_path):
+    from tests.intent_engine.test_plugin import run
+    write(tmp_path, 'pyproject.toml', '[tool.pytest.ini_options]\npythonpath = ["."]\n')
+    write(tmp_path, 'stock.py', '# flowguard: same LIMIT\ndef allowed(n):\n'
+          '    caption = """First line\n   \nLast line"""\n'
+          '    return n <= 8\n')
+    write(tmp_path, 'delivery.py', '# flowguard: same LIMIT\ndef allowed(n):\n    return n <= 9\n')
+    write(tmp_path, 'tests/test_stock.py', 'from stock import allowed\ndef test_limit(): assert not allowed(9)\n')
+    native = run(tmp_path, plugin=False)
+    assert native.returncode == 0 and '1 passed' in native.stdout
+    watched = run(tmp_path)
+    assert watched.returncode == 1 and 'red: same LIMIT' in watched.stdout, watched.stdout + watched.stderr
+    assert 'n=9' in watched.stdout and 'stock.py' in watched.stdout and 'delivery.py' in watched.stdout
+
+
+def test_recording_a_local_function_with_no_closure_keeps_its_nested_flag(tmp_path):
+    from flowguard.intent.runtime import Runtime
+    from tests.intent_engine.test_hook_source import load
+
+    write(tmp_path, 'rate.py', '''\
+def factory():
+    def charge(x):
+        return x + 1
+    return charge
+''')
+    fn = load(tmp_path / 'rate.py').factory()
+    original = fn.__code__
+    runtime = Runtime(tmp_path, previous={})
+    with runtime.hook(fn, name='RATE'):
+        assert fn.__code__.co_flags == original.co_flags
+        assert fn(5) == 6
+    assert len(runtime.readings) == 1 and fn.__code__ is original

@@ -1282,7 +1282,7 @@ class Observations:
             except (ValueError, TypeError, sites.NotMutable) as error:
                 line = getattr(point['anchor'], 'target_line', 0) or getattr(point['node'], 'lineno', 0)
                 reason = str(error)
-                self._unchecked_point(point, line, [reason])
+                self._unchecked_point(point, line, [reason], scope=isinstance(error, sites.TraceConflict))
                 self.unhooked.add(point['target'])      # its not compared line says why (`_compare` adds none)
             else:
                 if point.get('native_source'):
