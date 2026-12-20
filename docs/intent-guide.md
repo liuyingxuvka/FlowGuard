@@ -150,6 +150,10 @@ A matching message says nothing about earlier manual review. Each scope keeps on
 - A run that ends early, or has an unavailable recording hook, can leave calls unobservable. Read `not compared`
   and its reason. The skip policy can record failures for tests that never ran. This gives no evidence about the
   code those tests would have reached.
+- If a project has its own Python `sys.settrace` callback at call entry, the marked body runs in
+  the caller's direct frame. FlowGuard reports those calls as `not compared` and leaves tracing alone.
+  Hooks replace a function's code temporarily. Projects that identify frames by a saved code object
+  or depend on exact bytecode offsets should keep that function outside the hook.
 - An edited `same` group with no recorded JSON inputs stays a counted `not compared` item. A copy with only
   unsupported calls can have its own item, leaving the remaining members on the group line. `show --last` gives
   each reason.

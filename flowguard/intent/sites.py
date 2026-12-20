@@ -1,6 +1,7 @@
 """Resolve project functions and record calls through hooks compiled from their verified source."""
 from __future__ import annotations
 
+import __future__
 import ast
 import importlib
 import inspect
@@ -180,7 +181,53 @@ def _parse(fn):
     return tree, fdef
 
 
-def _recompile(fn, body):
+def _hook_code(tree, source):
+    # Read the inner code without evaluating defaults, annotations or imports.
+    flags = source.co_flags & __future__.annotations.compiler_flag
+    module = compile(tree, source.co_filename, 'exec', flags=flags, dont_inherit=True)
+    return next(item for item in module.co_consts if isinstance(item, types.CodeType))
+
+
+def _match_body(tree, fdef, fn, source):
+    """A traced call stays in this frame. Never run a body that differs from the live one."""
+    if any(value is source for value in tuple(fn.__globals__.values())):
+        raise NotMutable("the module keeps the function's code object, so its identity must not change")
+    first = linecache.getline(source.co_filename, source.co_firstlineno, fn.__globals__)
+    indent = len(first) - len(first.lstrip())
+    for node in ast.walk(tree):
+        if hasattr(node, 'col_offset'):
+            node.col_offset += indent
+        if getattr(node, 'end_col_offset', None) is not None:
+            node.end_col_offset += indent
+    fdef.lineno = 1  # the first decorator, when present
+    ast.increment_lineno(tree, source.co_firstlineno - 1)
+    receivers = {n.func.value.id for n in ast.walk(fdef) if isinstance(n, ast.Call)
+                 and isinstance(n.func, ast.Attribute) and isinstance(n.func.value, ast.Name)}
+    if receivers:
+        # CPython compiles a.method() differently when a is imported. Restore just those
+        # symbol flags in the compiler's view. The enclosing module is never executed.
+        import symtable
+        filename = source.co_filename
+        symbols = symtable.symtable(''.join(linecache.getlines(filename, fn.__globals__)), filename, 'exec')
+        names = [ast.alias(name=s.get_name()) for s in symbols.get_symbols() if s.is_imported() and s.get_name() in receivers]
+        if names:
+            tree.body.append(ast.fix_missing_locations(ast.Import(names)))
+    if _hook_code(tree, source) != source:
+        raise NotMutable('the live function differs from its source; cannot preserve project tracing')
+
+
+def _original_constants(code, source):
+    # Keep shared literals and the actual code of nested functions (including method qualnames).
+    # The guard can introduce True and None. Keyword names for the fallback call come last.
+    original = iter(c for c in source.co_consts if c is not True and c is not None)
+    constants = tuple(c if c is True or c is None else next(original, c) for c in code.co_consts)
+    restored = code.replace(co_consts=constants)
+    if restored != code or next(original, None) is not None:
+        raise NotMutable('the hook cannot preserve the original constants')
+    return restored
+
+
+def _recompile(fn, body, *, verify_body=False):
     """Compile a call hook with the function's signature and original source position."""
     fn = unwrap(fn)
     tree, fdef = _parse(fn)
@@ -193,18 +240,19 @@ def _recompile(fn, body):
     a.defaults, a.kw_defaults = [], [None] * len(a.kwonlyargs)
     for arg in a.posonlyargs + a.args + a.kwonlyargs + [x for x in (a.vararg, a.kwarg) if x]:
         arg.annotation = None
+    source = installed_origin(fn) or fn.__code__
+    if verify_body:
+        _match_body(tree, fdef, fn, source)
     body(fdef)
     ast.fix_missing_locations(tree)
-    ast.increment_lineno(tree, fn.__code__.co_firstlineno - 1)
-    code = compile(tree, fn.__code__.co_filename, "exec")
-    ns: dict = {}
-    exec(code, fn.__globals__, ns)
-    new = ns[fdef.name]
-    if new.__code__.co_freevars != fn.__code__.co_freevars:
+    if not verify_body:
+        ast.increment_lineno(tree, source.co_firstlineno - 1)
+    code = _hook_code(tree, source)
+    if code.co_freevars != source.co_freevars:
         raise NotMutable("free variables differ")
-    # Compiling a method outside its class changes co_qualname. Preserve its original identity
-    # for real-frame anchor capture, imported aliases and footprints.
-    return new.__code__.replace(co_qualname=fn.__code__.co_qualname)
+    if verify_body:
+        code = _original_constants(code, source)
+    return code.replace(co_qualname=source.co_qualname)
 
 
 @contextmanager
@@ -245,7 +293,7 @@ def installed_origin(fn, *, follow=True):
     return entry[0] if entry is not None else None
 
 
-def _interception(fn):
+def _interception(fn, guarded):
     free = fn.__code__.co_freevars
     if free == ('__class__',) and 'super' in fn.__code__.co_names:
         raise NotMutable('uses super() (free variable __class__): its calls are not recorded')
@@ -261,24 +309,43 @@ def _interception(fn):
         raise NotMutable('takes *args or **kwargs')
     original = types.FunctionType(fn.__code__, fn.__globals__, fn.__name__)
     key = '__flowguard_calibration_' + str(id(original))
-    while key in fn.__globals__ or key in signature.parameters:
+    while key in fn.__globals__ or key in fn.__code__.co_varnames or key in fn.__code__.co_names:
         key += '_'
     def body(fdef):
         args = [ast.Name(p.name, ast.Load()) for p in signature.parameters.values()
                 if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)]
         keywords = [ast.keyword(p.name, ast.Name(p.name, ast.Load()))
                     for p in signature.parameters.values() if p.kind == p.KEYWORD_ONLY]
-        fdef.body = [ast.Return(ast.Call(ast.Name(key, ast.Load()), args, keywords))]
-    return original, signature, key, _recompile(fn, body)
+        call = ast.Return(ast.Call(ast.Name(key, ast.Load()), args, keywords))
+        if not guarded:
+            fdef.body = [call]
+            return
+        # A project can install and restore a trace entirely inside one test. Checking only
+        # at test boundaries misses it. No Python helper or extra local in the traced frame.
+        guard = ast.parse(f'if {key}.trace.current() is not None and ('
+                          f'{key}.trace.current() is not {key}.trace.hub.trace or '
+                          f'{key}.trace.hub.previous is not None):\n    {key}.trace.missed = True').body[0]
+        source = installed_origin(fn) or fn.__code__
+        first = next((line for _, _, line in source.co_lines() if line and line != source.co_firstlineno),
+                     source.co_firstlineno)
+        for node in ast.walk(guard):
+            if hasattr(node, 'lineno'):
+                node.lineno = node.end_lineno = first
+        doc = [fdef.body.pop(0)] if ast.get_docstring(fdef) is not None else []
+        guard.body.extend(fdef.body)
+        guard.orelse = [call]
+        fdef.body = [*doc, guard]
+    return original, signature, key, _recompile(fn, body, verify_body=guarded)
 
 
 @contextmanager
-def intercepted(fn, callback, *, keep=None, prepared=None):
+def intercepted(fn, callback, *, keep=None, prepared=None, trace=None):
     """One mechanical call hook on the same function object, including imported aliases.
 
-    The original code runs in a clone with the same globals/defaults. The hook
-    sees its final return or exception after all of its finally blocks. A
-    session may reuse the compiled transport while its imported source holds.
+    A foreign trace needs the original caller. In that case the checked body runs
+    inline and reports an observation gap. Otherwise a clone with the same globals
+    and defaults supplies the final return or exception after all finally blocks.
+    A session may reuse the compiled transport while its imported source holds.
     """
     fn = unwrap(fn)
     if not isinstance(fn, types.FunctionType):
@@ -288,11 +355,11 @@ def intercepted(fn, callback, *, keep=None, prepared=None):
         _imported(fn)  # Every test still checks the file against the bytes read at import.
         fingerprint = imports.imported_hash(fn.__code__.co_filename, name=fn.__module__)
     if fingerprint is None:
-        original, signature, key, code = _interception(fn)
+        original, signature, key, code = _interception(fn, trace is not None)
     else:
-        cache_key = fn, id(fn.__code__), fingerprint
+        cache_key = fn, id(fn.__code__), fingerprint, trace is not None
         if cache_key not in prepared:
-            original, signature, key, code = _interception(fn)
+            original, signature, key, code = _interception(fn, trace is not None)
             # The native call has already supplied every parameter, including its current defaults.
             shape = inspect.Signature(inspect.Parameter(p.name, p.kind) for p in signature.parameters.values())
             prepared[cache_key] = original, shape, key, code
@@ -325,6 +392,7 @@ def intercepted(fn, callback, *, keep=None, prepared=None):
                             if scope.previous is code:
                                 scope.previous = prior_code
                         restore_binding()
+    invoke.trace = trace
     original.__flowguard_transport__ = (code, invoke.__code__)
     mechanical = (*original.__flowguard_transport__, getattr(callback, '__code__', None),
                   *getattr(callback, '__flowguard_transport__', ()))

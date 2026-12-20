@@ -2290,7 +2290,7 @@ class Runtime:
 
     @contextmanager
     def hook(self, function, *, name='', axes=None, private=False, fields=(), line=0, recorded=None, named=False,
-             retain_actual=True):
+             retain_actual=True, traced=None):
         """Record the real calls of `function` while the hook is open. `named`: the test running now is the
         one a calibrated anchor names, whose calls are recorded even after 20 distinct inputs. Ordinary
         comparison needs only the detached JSON samples and refusal reasons (`retain_actual=False`)."""
@@ -2303,9 +2303,14 @@ class Runtime:
                                 private=private, fields=fields, line=line, recorded=recorded, named=named,
                                 retain_actual=retain_actual)
         callback.__flowguard_transport__ = (type(self).observe.__code__, type(self)._refused_again.__code__)
+        trace = types.SimpleNamespace(current=sys.gettrace, hub=_HUB, missed=False)
         with sites.intercepted(function, callback, keep=lambda: private or named or not self.full(function),
-                               prepared=self._interceptions) as original:
-            yield original
+                               prepared=self._interceptions, trace=trace) as original:
+            try:
+                yield original
+            finally:
+                if trace.missed and traced is not None:
+                    traced()
 
     def record(self, codes=(), *, predicate=None, callback=None, private=False, ignored=(), entry_only=False, events=None):
         return _Record(self, codes, predicate, callback, private, ignored, entry_only, events)

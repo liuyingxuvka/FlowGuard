@@ -124,3 +124,189 @@ def test_sampling_limit_keeps_an_outer_shim_callable_inside_a_nested_hook():
         assert sample.__code__ is native
         assert set(sample.__globals__) == ambient
     assert sample(5) == 6
+
+
+@pytest.mark.parametrize('calibration', ['', '(mode: str) -> ok: bool calibrated_by=tests/test_model.py::test_limit'])
+def test_a_project_trace_sees_one_call_from_the_native_caller(tmp_path, calibration, capsys):
+    """An extra caller can break provenance and hide a failed check, even if the value is right (#42)."""
+    from tests.intent_engine.test_plugin import run
+    from tests.intent_engine._cli_fixture import last, main
+
+    write(tmp_path, 'pyproject.toml', '[tool.pytest.ini_options]\npythonpath = ["."]\n')
+    write(tmp_path, 'model.py', f'''\
+# flowguard: same PERMITTED{calibration}
+def permitted(mode: str) -> bool:
+    return mode == "bounded"
+
+
+def evaluate():
+    return permitted("bounded")
+''')
+    write(tmp_path, 'tests/test_model.py', '''\
+import sys
+import importlib
+import model
+from model import evaluate, permitted
+
+
+def test_limit():
+    assert permitted("bounded")
+
+
+def test_provenance():
+    seen = []
+    def watch(frame, event, arg):
+        if event == "call" and frame.f_code.co_name == "permitted":
+            seen.append(frame.f_back.f_code.co_name)
+        return watch
+
+    previous = sys.gettrace()
+    sys.settrace(watch)
+    try:
+        assert evaluate()
+        assert sys.gettrace() is watch
+    finally:
+        sys.settrace(previous)
+    # A spurious caller makes the dependency unknown. A missing unrelated input
+    # would then cause this comparison to be skipped instead of reporting the mismatch.
+    required = {"reading"} if seen == ["evaluate"] else {"reading", "unrelated"}
+    inputs = {"reading": 4}
+    assert required <= inputs.keys()
+    audit_pass = all(inputs[key] == 1 for key in required if key in inputs)
+    assert audit_pass is False
+    assert seen == ["evaluate"]
+    importlib.reload(model)
+
+
+def test_after_reload():
+    assert callable(model.permitted)
+''')
+    git(tmp_path, 'init', '-q', '-b', 'main')
+    git(tmp_path, 'add', '.')
+    git(tmp_path, 'commit', '-qm', 'native check')
+    plain = run(tmp_path, plugin=False)
+    assert plain.returncode == 0 and '3 passed' in plain.stdout, plain.stdout + plain.stderr
+    watched = run(tmp_path)
+    assert watched.returncode == 0 and '3 passed' in watched.stdout, watched.stdout + watched.stderr
+    for output in (watched.stdout, last(tmp_path)):
+        assert 'not compared: PERMITTED' in output and 'project trace' in output, output
+        assert 'not reached' not in output, output
+    assert main(['show', '--last', '--full'], cwd=tmp_path) == 0
+    detail = capsys.readouterr().out
+    assert 'ran in 2 tests:' in detail and 'test_provenance' in detail, detail
+    # No project tracer on this run. Do not carry the earlier gap over to a genuine observation.
+    alone = run(tmp_path, 'tests/test_model.py::test_limit')
+    assert alone.returncode == 0 and 'project trace' not in alone.stdout, alone.stdout + alone.stderr
+    if calibration:
+        # Normal tests still exercise the allowed mode. The independent rule must catch the other one.
+        write(tmp_path, 'tests/intent/policy.py', """\
+from flowguard.intent import rule, row
+
+@rule('PERMITTED', decides='explicit permission', fields={'mode': ('bounded', 'unknown')},
+      anchor='PERMITTED', source='assumed: only bounded is allowed')
+def PERMITTED(mode):
+    return mode == 'bounded'
+
+PERMITTED.rows(row(mode='unknown', expect=False, why='unknown modes must be rejected'))
+""")
+        path = tmp_path / 'model.py'
+        path.write_text(path.read_text().replace('return mode == "bounded"', 'return True'))
+        broken = run(tmp_path)
+        assert broken.returncode == 1 and 'red: rule PERMITTED' in broken.stdout, broken.stdout + broken.stderr
+        assert 'unknown' in broken.stdout and 'project trace' in broken.stdout, broken.stdout
+
+
+def test_trace_sees_native_lines_nested_names_and_shared_constants(tmp_path):
+    import sys
+    from flowguard.intent.runtime import Runtime
+    from tests.intent_engine.test_hook_source import load
+
+    path = tmp_path / 'native.py'
+    write(tmp_path, 'native.py', '''\
+from math import sqrt
+OPTIONS = ("bounded", "open")
+
+
+class Validator:
+    def allowed(self, mode, *, amount=4):
+        """Only the branch actually taken should appear in a project trace."""
+        if mode != "bounded":
+            return False
+        choices = ("bounded", "open")
+        def check():
+            return sqrt(amount)
+        return choices is OPTIONS, check.__qualname__, check()
+
+
+def result(x):
+    try:
+        return 12 // x
+    except ZeroDivisionError:
+        return 0
+''')
+    module = load(path)
+
+    def traced(fn, *args):
+        events = []
+        def watch(frame, event, arg):
+            if frame.f_code.co_filename == str(path):
+                events.append((event, frame.f_code.co_qualname, frame.f_lineno))
+            return watch
+        previous = sys.gettrace()
+        sys.settrace(watch)
+        try:
+            return fn(*args), events
+        finally:
+            sys.settrace(previous)
+
+    for fn, args in [(module.Validator().allowed, ('bounded',)), (module.result, (0,)), (module.result, (3,))]:
+        expected = traced(fn, *args)
+        runtime = Runtime(tmp_path, previous={})
+        with runtime.hook(fn):
+            assert traced(fn, *args) == expected
+        assert not runtime.readings
+    # A program can replace live code after import. Never substitute the old text.
+    function = module.result
+    function.__code__ = function.__code__.replace(co_exceptiontable=b'')
+    with pytest.raises(sites.NotMutable, match='differs from its source'):
+        with runtime.hook(function):
+            pytest.fail('must refuse to replace a modified function body')
+    with pytest.raises(ZeroDivisionError):
+        function(0)
+
+
+def test_project_that_keeps_a_reference_to_its_code_keeps_the_same_identity(tmp_path):
+    from tests.intent_engine.test_plugin import run
+    write(tmp_path, 'pyproject.toml', '[tool.pytest.ini_options]\npythonpath = ["."]\n')
+    write(tmp_path, 'model.py', '''\
+# flowguard: same POSITIVE
+def positive(x):
+    return x > 0
+
+EXPECTED = positive.__code__
+''')
+    write(tmp_path, 'tests/test_identity.py', '''\
+import sys
+import model
+
+def test_direct_caller():
+    seen = []
+    def trace(frame, event, arg):
+        if event == 'call' and frame.f_code is model.EXPECTED:
+            seen.append(frame.f_back.f_code.co_name)
+        return trace
+    previous = sys.gettrace()
+    try:
+        sys.settrace(trace)
+        assert model.positive(2)
+    finally:
+        sys.settrace(previous)
+    assert seen == ['test_direct_caller']
+''')
+    git(tmp_path, 'init', '-q', '-b', 'main')
+    git(tmp_path, 'add', '.')
+    git(tmp_path, 'commit', '-qm', 'record original function')
+    write(tmp_path, 'model.py', (tmp_path / 'model.py').read_text().replace('x > 0', 'x >= 1'))
+    result = run(tmp_path)
+    assert result.returncode == 0 and '1 passed' in result.stdout, result.stdout + result.stderr
+    assert 'not compared:' in result.stdout and 'code object' in result.stdout, result.stdout

@@ -1272,6 +1272,7 @@ class Observations:
                 anchor = point['anchor']
                 original = self.scopes.enter_context(self.runtime.hook(fn, name=point['name'],
                     recorded=lambda reading, point=point: self._recorded(point, reading),
+                    traced=lambda point=point: self._traced(point),
                     fields=anchor.fields if anchor else (), line=anchor.line if anchor else 0,
                     named=bool(anchor and anchor.calibrated_by and self._named_test(self.runtime.test, anchor.calibrated_by)),
                     retain_actual=point['target'] in self.rules or bool(anchor and anchor.calibrated_by)))
@@ -1286,6 +1287,16 @@ class Observations:
             else:
                 if point.get('native_source'):
                     self.observed_hooks.add(point['target'])
+
+    def _traced(self, point):
+        """Remember the gap at test exit, even when the next test reloads this module."""
+        target = point['target']
+        if self.runtime.test in self.state.ordinary_selected:
+            self.function_tests.setdefault(target, set()).add(self.runtime.test)
+        if target not in self.unhooked:
+            line = getattr(point['anchor'], 'target_line', 0) or getattr(point['node'], 'lineno', 0)
+            self._unchecked_point(point, line, ['calls under a project trace were not recorded'], scope=True)
+            self.unhooked.add(target)
 
     def _recorded(self, point, reading):
         self.records.append((reading.index, point, None, [], None))
@@ -2055,9 +2066,9 @@ class Observations:
         self.unreached.append(signals.unreached(name, point['target'], point['name'], f'{point["file"]}:{line}', rules,
                                                selected=selected))
 
-    def _unchecked_point(self, point, line, reasons):
+    def _unchecked_point(self, point, line, reasons, *, scope=False):
         place = f'{point["file"]}:{line}'
-        return self._unchecked(f'{point["name"]} ({place})', reasons, function=point['target'], places=(place,))
+        return self._unchecked(f'{point["name"]} ({place})', reasons, function=point['target'], places=(place,), scope=scope)
 
     def _site(self, target):
         """A function's place as the 4.3 lines spell one: `path:qualified name`."""
