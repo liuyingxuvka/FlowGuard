@@ -13,6 +13,7 @@ PACKAGE = Path(__file__).resolve().parents[1] / 'flowguard'
 # (file below flowguard/, literal): why it is not FlowGuard's own text
 EXCEPTIONS = {
     ('intent/cli.py', '﻿'): 'the byte-order mark a project file may start with, read and written back as it is',
+    ('intent/config.py', '\ufeff'): 'the byte-order mark read at the start of project pytest settings',
     ('intent/cli.py', r'\s|[，。！？、；：“”‘’「」,;()（）`]|[.?!]$'): 'identifies Chinese punctuation while reading a free-text task query',
     **{('intent/docs.py', heading): 'recognizes a Chinese column heading in a project reference table'
        for heading in ('表', '模型', '字段', '列', '取值范围', '范围', '可选值', '取值', '删除行为')},

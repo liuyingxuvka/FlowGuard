@@ -298,3 +298,22 @@ def test_origin_lookup_never_imports_an_uninitialized_parent(tmp_path, external,
         else:
             assert leaf.relative_to(root).as_posix() in observed
     assert not any(part in sys.modules for part in parents)
+
+
+def test_discovery_reads_a_project_byte_order_mark_without_changing_the_file(tmp_path):
+    from flowguard.intent.config import pytest_args, pytest_configuration
+
+    # During init pyproject text can still be in memory. A separate INI file wins
+    # when present, even if both inputs came from a Windows editor.
+    pending = '\ufeff[tool.pytest.ini_options]\npythonpath = ["../pending build"]\n'
+    name, options = pytest_configuration(tmp_path, pending)
+    assert name is None
+    assert pytest_args(options, 'pythonpath', []) == ['../pending build']
+
+    ini = tmp_path / 'pytest.ini'
+    data = '[pytest]\npythonpath = "../active build"\n'.encode('utf-8-sig')
+    ini.write_bytes(data)
+    name, options = pytest_configuration(tmp_path, pending)
+    assert name == 'pytest.ini'
+    assert pytest_args(options, 'pythonpath', []) == ['../active build']
+    assert ini.read_bytes() == data
