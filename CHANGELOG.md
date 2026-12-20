@@ -1,5 +1,26 @@
 # Changelog
 
+## v8.0.1 - 2026-12-20 - Preserve project checks and explain missing evidence
+
+**PATCH.** Existing project files, saved decisions and commands keep their format.
+
+- A Python project tracing its own calls now sees the marked function once with its direct
+  caller. FlowGuard identifies the calls it could not record. A function whose module holds
+  its original code object keeps that object. See [observation limits](https://github.com/liuyingxuvka/FlowGuard/blob/v8.0.1/docs/intent-guide.md).
+- Projects treating warnings as errors can start their tests through the check command.
+  Their own warnings and failed assertions still fail the run.
+- Ledger setup recognizes more existing handler inventories, including counts from the
+  project map, and stops before creating a duplicate. Check for overlap before migrating.
+- Rule lookup distinguishes a missing result from a completed check awaiting independent
+  confirmation. It also identifies changed inputs and summarizes shared replay limitations.
+- Incremental checks reselect affected tests when an external pytest import directory or
+  archive can supply a module with the same name as a local one.
+- The message for a missing rule points to the original declaration and its bindings.
+
+**Migration.** Upgrade the development environment and run `python -m flowguard check --all`
+once to refresh the saved evidence. If your project tracks calls, check its native trace and
+investigate any unrecorded inputs. Keep existing project-owned handler lists in place.
+
 ## v8.0.0 - 2026-12-20 - Trace decisions from code and tests
 
 **Major release.** See the [8.0 upgrade guide](https://github.com/liuyingxuvka/FlowGuard/blob/v8.0.0/docs/upgrade-8.0.md) for migration.
