@@ -16,7 +16,7 @@
 
 </p>
 
-AI 改了一处规则却漏了另一处，普通测试也可能全绿。FlowGuard 帮接手的 AI 找到当初的决定、适用位置和相关测试。安装、检查和解释结果都交给 AI。
+同一条规则，AI 改了一处、漏了另一处，测试也可能全绿。长期维护代码时，FlowGuard 帮接手的 AI 找到当初的决定、代码和测试。安装和检查交给 AI。只记笔记，用普通文档就好。
 
 ## 把这三行发给你的编程 AI
 
@@ -283,6 +283,7 @@ flowchart LR
 ## 延伸阅读
 
 - [意图指南](./docs/intent-guide.md) · [本地技能参考](./.agents/skills/flowguard/reference.md) · [更新日志](./CHANGELOG.md)
+- [8.0 设计与评审](./docs/2026-12-20-roadmap.md)
 - 升级说明：[4.1](./docs/upgrade-4.1.md) · [4.2](./docs/upgrade-4.2.md) · [4.3](./docs/upgrade-4.3.md) · [5.0](./docs/upgrade-5.0.md) · [6.0](./docs/upgrade-6.0.md) · [7.0](./docs/upgrade-7.0.md)
 - 欢迎提[现场反馈 issue](https://github.com/liuyingxuvka/FlowGuard/issues/new?template=field-feedback.md)（请勿带私有代码或数据）。FlowGuard 在本地运行，更新由你主动安装。
 

@@ -25,6 +25,8 @@
 - Review changes to recorded examples, explanations and obligations in the test report. New
   records are listed separately. Open questions can resurface when their code changes. Review
   proofs let the historical count fall or rise with the actual evidence.
+- Flag an unchanged passage tied to a specific function when its recorded decision changes, even before
+  a code edit. This asks for review without failing tests or rewriting the passage.
 - Inspect selected reference documents and similar functions on demand. Call-site impact details
   are available on lookup and in full checks. Unchanged reviews and selected checks can reuse
   evidence while the inputs they depend on still agree.

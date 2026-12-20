@@ -783,11 +783,27 @@ def _reference_notes(change, name, text):
                     yield i+1, f'{symbol} declaration removed since the task start'
 
 
-def findings(change, touched, *, everything=False):
-    """The document findings for `owners.static_findings`: an `impact` line per `about` marker whose site this change
-    edits (its node is in `touched`, or `Change.edited` sees a comment inside it) while the text it describes stays as
-    it was, and per marker whose site names nothing that this change touches; a red input finding per marker this
-    change adds or edits whose site names nothing. A generated region that is out of date, or that cannot be written
+def _revised_decisions(change, rules):
+    """Match exact sites. A writer of a field is not a pointer to that field's description."""
+    from .sources import catalog
+
+    if not rules or not change.baseline:
+        return {}
+    prior = catalog(change.cfg, change.baseline).rules
+    revised = {}
+    for words in rules:
+        rule = words.rule
+        old = prior.get(rule.id)
+        if words.holds and old and (old.text, old.source) != (rule.text, rule.source):
+            for site in rule.sites:
+                revised.setdefault(site, set()).add(f'rule.{rule.id}')
+    return revised
+
+
+def findings(change, touched, *, everything=False, rules=()):
+    """Report each unchanged `about` marker if its site was edited (including comments) or an existing rule
+    with a valid source at that site changed text or source. A new broken marker is red. An unresolved marker
+    gets an impact line when touched. A generated region that is out of date, or that cannot be written
     while its marker is older than this change, is an `impact` line when this change edits a file it is generated from
     (`_generated_from`) or the region or its marker itself (`everything`: every one); one this change writes that
     cannot be written is red. Each is counted in `stats['stale_regions']`, those that cannot be written also in
@@ -799,6 +815,7 @@ def findings(change, touched, *, everything=False):
     found = Findings(stats=dict(stale_regions=0, unwritable_regions=0))
     graph, resolve, linked = change.graph, None, None       # both read once, when a marker needs them
     neighbours = []
+    revised = _revised_decisions(change, rules)
     saw_agents = False
     for name in documents(graph.root, references=not change.baseline):
         agents = os.path.normcase(name) == os.path.normcase('AGENTS.md')
@@ -856,6 +873,10 @@ def findings(change, touched, *, everything=False):
             if edited and (site, span) in before:
                 found.lines.append(Line('impact', f'docs:{place}', '', f'{place} describes {site}, which this change edits',
                                         REVIEW, (place,), ()))
+            elif site in revised and (site, span) in before:
+                names = ', '.join(sorted(revised[site]))
+                message = f'{place} describes {site}, but {names} changed'
+                found.lines.append(Line('impact', f'docs:{place}', '', message, REVIEW, (place,), ()))
             elif ':' not in site and (site, span) in before:
                 if linked is None:
                     linked = _linked(graph, touched)

@@ -67,6 +67,7 @@ commands' destinations separately.
 
 Agents must read `AGENTS.md`. If `CLAUDE.md`, `.claude/CLAUDE.md` or `CLAUDE.local.md` exists, check
 for import advice. Verify `@AGENTS.md` yourself. FlowGuard never inserts that import.
+Follow the host's instruction order. Use links in agent memory. File dates cannot override an owner decision.
 
 ### Copy and cache boundaries
 

@@ -2857,7 +2857,7 @@ def static_findings(cfg, graph, index, base=None, *, everything=False, replay=Fa
         if everything:
             found.extend(removed_calls(change))
         from . import docs               # a document's text that describes code this change edits
-        found.extend(docs.findings(change, touched_functions(change), everything=everything))
+        found.extend(docs.findings(change, touched_functions(change), everything=everything, rules=found.rules))
     with timed_step('map values and declarations'):
         found.extend(stage('values', lambda: health.values(change)))
         declarations = stage('declarations', lambda: declarations_differ(change))

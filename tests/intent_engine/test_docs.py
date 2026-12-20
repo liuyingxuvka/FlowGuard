@@ -1107,6 +1107,69 @@ def _region_impacts(root, text):
     return regions
 
 
+def test_new_source_names_the_linked_passages_even_before_a_code_edit(tmp_path):
+    store_request(tmp_path, b'Publish after review.', identifier='R1')
+    rules = _owner_rules(('publish', 'Check before release.', 'R1 "Publish after review."'), every_task=False)
+    function = '# flowguard: rule publish\ndef visible(draft): return not draft\n'
+    note = '<!-- flowguard: about status.py:visible -->\n## Visibility\nPublish after review.\n'
+    _commit(tmp_path, {
+        '.flowguard/rules.toml': rules, 'status.py': function,
+        'status.ts': '// flowguard: rule publish\nexport function visible(draft: boolean) { return !draft; }\n',
+        'manual.md': note, 'client.md': note.replace('status.py', 'status.ts'),
+        'history.md': '## Earlier policy\nPublish after review.\n',
+        'module.md': '<!-- flowguard: about status.py -->\nStatus utilities.\n',
+    })
+    # The new request invalidates the old quote. The rule's summary alone hasn't changed.
+    store_request(tmp_path, b'Publish after approval.', identifier='R2', supersedes=['R1'])
+    code, text = _static(tmp_path)
+    assert code == 1 and 'R1 is superseded by R2' in text, text
+    _write(tmp_path, {'.flowguard/rules.toml': _owner_rules(
+        ('publish', 'Check before release.', 'R2 "Publish after approval."'), every_task=False)})
+    for options in ((), ('--all',)):
+        code, text = _static(tmp_path, *options)
+        assert code == 0 and 'loosened: rule.publish changed source' in text, text
+        docs = sorted(line for line, _ in _last(tmp_path, 'impact: ') if '.md:' in line)
+        assert docs == [
+            f'impact: {doc}.md:1 describes status.{ext}:visible, but rule.publish changed -> '
+            'reread that text and correct it if it no longer holds'
+            for doc, ext in [('client', 'ts'), ('manual', 'py')]
+        ], text
+    _write(tmp_path, {'status.py': function.replace('draft', 'pending'),
+                      'client.md': note.replace('status.py', 'status.ts').replace('review', 'approval')})
+    assert _static(tmp_path)[0] == 0
+    docs = sorted(line for line, _ in _last(tmp_path, 'impact: ') if '.md:' in line)
+    assert docs == [
+        f'impact: {doc}.md:1 describes {site}, which this change edits -> '
+        'reread that text and correct it if it no longer holds'
+        for doc, site in [('manual', 'status.py:visible'), ('module', 'status.py')]
+    ], docs
+    _write(tmp_path, {'status.py': function, 'manual.md': note.replace('review', 'approval')})
+    assert _static(tmp_path)[0] == 0
+    assert not any('.md:' in line for line, _ in _last(tmp_path, 'impact: '))
+
+
+def test_rule_text_change_only_reaches_exact_document_links(tmp_path):
+    store_request(tmp_path, b'Review both exports.', identifier='R1')
+    rules = _owner_rules(('publish', 'Review.', 'R1 "Review both exports."'),
+                         ('display', 'Review.', 'R1 "Review both exports."'), every_task=False)
+    _commit(tmp_path, {
+        '.flowguard/rules.toml': rules,
+        'out.py': ('class Export:\n    # flowguard: rule publish\n    def send(self):\n        self.status = "sent"\n\n'
+                   '    # flowguard: rule display\n    def show(self):\n        return self.status\n'),
+        'manual.md': '<!-- flowguard: about out.py:Export.send -->\n## Send\nReview exports.\n\n'
+                     '<!-- flowguard: about out.py:Export.show -->\n## Display\nReview exports.\n\n'
+                     '<!-- flowguard: about out.py:Export.status -->\n## Status\nPublication state.\n',
+    })
+    # Moving a rule with a comment changes neither decision.
+    _write(tmp_path, {'.flowguard/rules.toml': '# review\n' + rules})
+    assert _static(tmp_path)[0] == 0
+    assert not _last(tmp_path, 'impact: manual.md:')
+    _write(tmp_path, {'.flowguard/rules.toml': rules.replace('Review.', 'Review before sending.', 1)})
+    assert _static(tmp_path)[0] == 0
+    lines = [line for line, _ in _last(tmp_path, 'impact: manual.md:')]
+    assert len(lines) == 1 and 'out.py:Export.send' in lines[0] and 'rule.publish' in lines[0], lines
+
+
 def test_a_change_to_the_described_code_names_the_text_and_never_fails(tmp_path):
     _commit(tmp_path, {'app/a.ts': CODE, 'docs/rates.md': DOC})
     _write(tmp_path, {'app/a.ts': CODE.replace('x * 2', 'x * 3')})

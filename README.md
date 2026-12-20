@@ -16,7 +16,7 @@
 
 </p>
 
-An AI can change one copy of a rule and miss another while tests stay green. FlowGuard helps the next AI find the decision, see where it applies and check the change. Your AI handles setup and commands.
+AI can change one copy of a rule and miss another while tests stay green. On long-lived code projects, FlowGuard helps the next AI find the decision and check both copies. Your AI handles setup. For notes alone, use your usual documents.
 
 ## Paste this to your coding AI
 
@@ -287,6 +287,7 @@ flowchart LR
 ## Further reading
 
 - [Intent guide](./docs/intent-guide.md) · [Local skill reference](./.agents/skills/flowguard/reference.md) · [Changelog](./CHANGELOG.md)
+- [8.0 design and reviews](./docs/2026-12-20-roadmap.md)
 - Upgrade guides: [4.1](./docs/upgrade-4.1.md) · [4.2](./docs/upgrade-4.2.md) · [4.3](./docs/upgrade-4.3.md) · [5.0](./docs/upgrade-5.0.md) · [6.0](./docs/upgrade-6.0.md) · [7.0](./docs/upgrade-7.0.md)
 - Feedback: open a [field-feedback issue](https://github.com/liuyingxuvka/FlowGuard/issues/new?template=field-feedback.md) (no private code or data). FlowGuard runs locally. Install updates explicitly.
 

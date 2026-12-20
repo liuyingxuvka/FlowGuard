@@ -2083,6 +2083,12 @@ def test_the_repository_keeps_its_rules_in_force_each_quoting_stored_owner_words
     assert ('test link tests/intent_engine/test_session_finish.py::'
             'test_flowguard_s_own_error_at_session_finish_is_one_red_line_after_pytests_summary (name only)'
             in sections['session-finish-error'])
+    # The worked handoff must be reachable from the code without a keyword search.
+    assert cli.show(cfg, 'flowguard/intent/plugin.py:finish_verified') == 0
+    linked = capsys.readouterr().out
+    assert 'described by docs/intent-guide.md:' in linked
+    assert 'rule.session-finish-error governs this: owner R106 picked:' in linked
+    assert 'test link tests/intent_engine/test_session_finish.py::' in linked
     backlog = sections['standing-backlog']
     for name in ('standing_backlog', '_remaining_backlog', '_backlog_words', '_standing_line'):
         assert f'site flowguard/intent/signals.py:{name}' in backlog

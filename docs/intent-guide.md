@@ -1250,6 +1250,25 @@ Keep the [markers](#tie-handwritten-text-to-code) current if a name changes.
 
 ### Tie handwritten text to code
 
+<!-- flowguard: about flowguard/intent/plugin.py:finish_verified -->
+#### A decision in this repository
+
+If FlowGuard fails while closing a pytest session, preserve the project's test summary, then
+report the tool error and fail the run. In a FlowGuard checkout, follow the function to the
+owner's choice and the linked test.
+
+```bash
+python -m flowguard show flowguard/intent/plugin.py:finish_verified
+python -m flowguard show rule.session-finish-error
+python -m flowguard show R106 --full
+python -m pytest tests/intent_engine/test_session_finish.py
+```
+
+Check both cases. Even when all project tests pass, a tool error must remain visible.
+When a project test also fails, its failure must survive. See the [change history](2026-12-20-roadmap.md#handoff).
+
+#### Linking a passage
+
 Put `<!-- flowguard: about src/fees.ts:service.charge -->` above the relevant passage. Use a function, method,
 constant or `Model.field` identified by the file. A SQL file can identify a table or `table.column`, including a
 mapped Prisma field. A repository path alone can identify a file, even data or a checked-in generated file. A
@@ -1261,6 +1280,10 @@ Markdown path can also be a site in `known.toml`.
 - A site edit including comments can produce `impact` when the linked passage stays unchanged. Editing both
   together leaves no such line. A new marker without a target is red. An older marker whose site vanishes
   prompts review. `check --all` lists all such unresolved markers.
+- When an existing rule changes text or source and its current citation holds, an unchanged passage about
+  the governed function gets an `impact` reminder per matching marker. Editing that function too adds no
+  duplicate. A whole-file marker alone does not establish that link. Check whether the words still apply.
+  Keep dated history separate from current guidance.
 - Markdown uses UTF-8 or a byte order mark indicating UTF-8 or UTF-16. An unreadable changed document reports
   the decoding error. `docs` preserves encoding and line endings.
 
