@@ -11,12 +11,11 @@
 2. To look up a decision, use `python -m flowguard show FILE:NAME`. Read linked rules, open
    questions and assertions. Run relevant linked tests. If failure can affect a later step,
    test both together. Check sources before fixing missing or stale links.
-   Find by name, path or `show "what it decides"`.
-   Check quotes. `may apply` can miss paraphrases.
-   Task text only ranks hints and is never stored. `show rules` lists all rules.
+   If needed, try `show "what it decides"`. Check quotes. `may apply` can miss paraphrases.
+   Task text only ranks hints and is never stored. Use `show rules` for the whole catalog.
    Check actual edits and callers.
-3. Run ordinary tests. Read their summary and FlowGuard's last block. For cut output, `+N more` or details,
-   use `python -m flowguard show --last`. Verify the saved run is current. Report tool errors separately from test failures.
+3. Run ordinary tests. Use the closing block. For cut output, `+N more` or missing details,
+   use `python -m flowguard show --last`. Verify the run. Report tool errors separately from test failures.
    A `red: session: FlowGuard internal error` identifies a tool failure. Check that before editing the project.
    A failed evidence write can fail pytest even if all project tests pass. Fix storage and rerun.
    Without tests, run `python -m flowguard check --static` and report gaps.
@@ -395,11 +394,12 @@ Simulate a failure and assert both the caller's result and the stored state.
   A legacy review adds `reviewed` with at least eight words explaining why it may stay. It remains legacy.
   A moved broad handler may require a narrower catch.
 - `ledger check` summarizes handler reach. `show --last` lists `reached`, `not reached` and `unobserved`
-  separately. Python needs a complete observation on 3.12 or later. On 3.11 it cannot collect this evidence.
+  separately. It shows up to three test names per handler. Add `--full` for omitted test names.
+  Python needs a complete run on 3.12+. On 3.11 this evidence is unavailable.
   Vitest reports observed tests by package. Check excluded tests, changed files and the observation's commit.
   Only the active test thread counts. Subprocesses are outside the observation. A partial run can leave
-  an earlier observation in place. Rerun the full suite after a ledger change. Run conflicting tracing
-  tools separately. Entering a handler cannot establish that the test checked its effect.
+  an older result in place. Rerun all tests after ledger changes. Run conflicting tracers separately.
+  Entering a handler does not prove its effect was tested.
 
 ## Delegated work
 

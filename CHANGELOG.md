@@ -33,6 +33,9 @@
 `red` findings with their next steps, taking the first of each family first. Use
 `python -m flowguard show --last` for the rest. Each `loosened` item gets its own line.
 
+`show --last` keeps every handler and lists up to three test names per handler. For more than three
+reasons, its index highlights those shared across locations. Use `show --last --full` for all names and the full index.
+
 ### Corrections
 
 - Setup stops at unclosed shared instructions and preserves the next top-level section.

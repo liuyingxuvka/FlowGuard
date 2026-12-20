@@ -241,6 +241,8 @@ def test_skill_limits_modeling_and_points_to_one_local_guide():
     for instructions in (text, prompt, guide.read_text(encoding='utf-8')):
         assert 'new-task -' in instructions and 'verbatim' in instructions and 'UTF-8' in instructions
         assert '7.0' in instructions and 'new-task`' in instructions
+        assert 'Add `--full` for omitted test names' in instructions
+        assert 'Use `show rules` for the whole catalog' in instructions
 
 
 def test_catalog_source_and_evidence_labels_are_explained_in_the_public_guides():

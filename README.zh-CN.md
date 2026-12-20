@@ -230,7 +230,7 @@ FlowGuard 核验登记和所引用的文字，是否批准仍由你决定。
 - 即使测试通过，也要逐项核查 `not compared` 和 `not checked in this run`，说明查实和待查的部分。
   用 `show FILE --full` 看上次缺了哪些证据。本次涉及的要复查。
 
-用 `python -m flowguard show "what it decides"` 查找。输出截断或出现 `+N more` 时，用 `python -m flowguard show --last` 核对本次报告。
+可用 `show "what it decides"` 找线索。遇截断或 `+N more` 用 `python -m flowguard show --last`，加 `--full` 看省略的测试名。
 
 6.3 版无异常时的历史示例
 

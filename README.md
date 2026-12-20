@@ -194,7 +194,7 @@ The map can recognize direct assignments and some in-place edits such as `.appen
 # flowguard: writers Booking.employee_id reserve,release
 ```
 
-FlowGuard can report `loosened` when someone adds an exception or removes an agreement comment. The warning itself leaves the exit code unchanged. Your AI needs your approval before loosening an agreement.
+Adding an exception or removing an agreement comment can trigger `loosened`. It leaves the exit code unchanged. Your AI needs your approval to loosen an agreement.
 
 ### Level 3: Owner words, choices, and intent rules
 
@@ -234,7 +234,7 @@ Check sources before fixing missing or stale links.
 - Inspect `not compared` and `not checked in this run`. Even on a passing run, test or inspect each gap. Say what you verified and what remains open.
   For earlier gaps, use `show FILE --full`. Recheck affected behavior even if the message looks familiar.
 
-Try `python -m flowguard show "what it decides"`. For cut output or `+N more`, use `python -m flowguard show --last` and verify the run.
+If you lack a name, try `show "what it decides"`. For cut output or `+N more`, use `python -m flowguard show --last`. Add `--full` for omitted test names.
 
 Historical example of a clean closing line from 6.3
 

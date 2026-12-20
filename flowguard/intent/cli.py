@@ -874,7 +874,7 @@ def show_last(cfg, full=False):
         backlog = _brief_backlog_details(cfg, runs)
     except MapCacheError as error:
         notices.append(str(error))
-    handlers = handler_report(cfg, runs=runs)
+    handlers = handler_report(cfg, runs=runs, full=full)
     if not runs and not kept and not notices and not installation and not backlog and not handlers:
         print('FlowGuard: no last run recorded')
         return 0

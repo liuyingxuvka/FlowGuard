@@ -485,6 +485,32 @@ def test_handler_report_counts_only_observed_sites_and_keeps_the_complete_run(re
     assert 'reached: shop.py:15 ' in partial and partial.count('Python handler reach:') == 1
 
 
+@pytest.mark.parametrize('count', [3, 4, 600])
+def test_many_handler_test_names_expand_on_request_without_hiding_sites(reach_project, count, capsys):
+    from flowguard.intent import cli
+    tests = [f'tests/test_import.py::test_read[input-{i}]' for i in range(count)]
+    def change(data):
+        data['sites'].extend([['shop.py:read:ValueError', 8, tests], ['shop.py:save:OSError', 12, None]])
+    cfg = _saved_site(reach_project, edit=change)
+    short = _reach_views(cfg, capsys)[1]
+    assert cli.show_last(cfg, full=True) == 0
+    full = capsys.readouterr().out
+    for text in (short, full):
+        assert '1 reached, 1 not reached, 1 unobserved' in text
+        assert 'not reached: shop.py:24 unseen:TypeError' in text
+        assert 'unobserved: shop.py:12 save:OSError' in text
+    start = 'reached: shop.py:8 read:ValueError by '
+    assert start + ', '.join(tests) + '\n' in full
+    assert start + ', '.join(tests[:3]) in short
+    if count == 3:
+        assert start + ', '.join(tests) + '\n' in short
+    else:
+        assert tests[3] not in short and tests[-1] not in short
+        assert f'(+{count - 3} more; show --last --full)' in short
+    assert cli.show_last(cfg) == 0
+    assert capsys.readouterr().out == short
+
+
 def _saved_site(root, *, edit=None):
     from flowguard.intent import cache, ledger
     from flowguard.map.common import content_digest

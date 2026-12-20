@@ -40,22 +40,22 @@ description: Give a coding AI a read-only project check and guard agreements in 
 ## Daily work
 
 Read AGENTS.md. Pipe the UTF-8 task verbatim to `python -m flowguard new-task -`. On 7.0 use `new-task`.
-Read the brief. See `show rules`. Check actual edits and callers. To look up a decision, use `show FILE:NAME`.
-Read decisions, sources and assertions. Run relevant linked tests. A link alone proves no coverage.
-If failure can affect a later step, test both together.
-Check sources before fixing missing or stale links.
-For handoffs use a trusted pytest baseline `--flowguard-base REV`.
-Run ordinary tests or, if none, `python -m flowguard check --static` and report untested behavior.
-Read the summary. For cut output or `+N more`, use `python -m flowguard show --last`. Fix broken agreements.
-Report tool errors separately from test failures.
+Read the brief. Check actual edits and callers. To look up a decision, use `show FILE:NAME`.
+Use `show rules` for the whole catalog. Read sources and assertions. A link alone proves no coverage.
+Run relevant linked tests. If failure can affect a later step, test both together.
+Check sources before fixing missing or stale links. For handoffs use a trusted `--flowguard-base REV`.
+
+Run ordinary tests. With none, use `python -m flowguard check --static` and report gaps.
+Use the closing block. For cut output or `+N more`, use `python -m flowguard show --last`. Verify the run.
+Add `--full` for omitted test names. Fix broken agreements. Report tool errors separately from test failures.
 Runs without source changes can show a nonblocking standing backlog. Leave unrelated old files alone.
 
-Check named unverified agreements, unchecked ledger files and items `not checked in this run`. Report gaps. For prior gaps see `show FILE --full`.
-JS/TS rules need the Vitest adapter and synchronous test calls (up to 20 distinct JSON inputs per function).
-`not compared` means “not success”. Check who decides. Only the owner can loosen agreements. Report every `loosened` and `recorded:` line.
-Test local fixes normally. Do not model the development task. For new paths, [check reuse](reference.md#reuse)
-and try `show "what it decides"`. Test independent rules in real context. Archive only owner words. Credit AI handoffs to AI.
-Run commands for the owner. Ask before sharing project data. [Reference](reference.md).
+Check named gaps in agreements and ledger files, including `not checked in this run`. Report gaps.
+For prior gaps see `show FILE --full`. JS/TS rules need the Vitest adapter and sync calls (up to 20 distinct JSON inputs per function).
+`not compared` is not success. Check who decides. Only the owner can loosen agreements. Report every `loosened` and `recorded:` line.
+Test local fixes normally. Do not model the development task. For new paths, [check reuse](reference.md#reuse).
+If needed try `show "what it decides"`. Test independent rules in real context.
+Archive only owner words. Credit AI handoffs to AI. Ask before sharing project data. [Reference](reference.md).
 
 - [Mark agreements](reference.md#agreement-comments) or [write independent rules](reference.md#intent-rules-and-real-context).
 - [Record decisions](reference.md#owner-rules-and-open-items) or [document fallbacks](reference.md#sources-and-fallback-reasons).

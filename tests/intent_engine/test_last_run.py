@@ -341,6 +341,34 @@ def _slot(scope, stamp, lines=(), *, run='vitest', baseline='a' * 40, started=No
     return dict(payload, started=started) if started else payload
 
 
+def test_last_groups_only_shared_reasons_in_a_long_index_unless_full():
+    def gap(name, places, *reasons):
+        return ('not compared', name, '', name, 'inspect', places, reasons)
+
+    saved = _slot('repo', 1.0, [
+        gap('FIRST', ('a.py:1',), 'local detail', 'cross-file'),
+        gap('SECOND', ('b.py:2',), 'another detail', 'cross-file'),
+        gap('THIRD', (), 'unknown location'),
+    ], run='pytest')
+    short = cli._run_lines(saved)
+    full = cli._run_lines(saved, full=True)
+    heading = 'not compared by reason:'
+    assert short[:short.index(heading)] == full[:full.index(heading)]
+    assert short[short.index(heading) + 1:] == ['    2: cross-file (a.py:1, b.py:2)']
+    assert '    1: local detail (a.py:1)' in full and '    0: unknown location ()' in full
+    assert '    another detail' in short and '    unknown location' in short
+    local = ('one', 'two', 'three')
+    brief = _slot('repo', 1.0, [gap('FILE', ('a.py:1',), *local)], run='pytest')
+    lines = cli._run_lines(brief)
+    assert lines == cli._run_lines(brief, full=True)
+    assert heading in lines and all(f'    1: {reason} (a.py:1)' in lines for reason in local)
+    longer = _slot('repo', 1.0, [gap('FILE', ('a.py:1',), *local, 'four')], run='pytest')
+    lines = cli._run_lines(longer)
+    assert heading not in lines and '    at a.py:1' in lines
+    assert all('    ' + reason in lines for reason in (*local, 'four'))
+    assert '    1: four (a.py:1)' in cli._run_lines(longer, full=True)
+
+
 def test_saved_copy_group_touches_keep_real_values_and_locations_without_the_storage_key(tmp_path, capsys):
     left, right, spare = 'src/a|b.py:f', 'src/c.py:g', 'src/d.py:h'
     member = f'{left}|{right};{left}|{spare}'
@@ -1050,6 +1078,25 @@ def test_catch_reach_requires_matching_plans_and_complete_native_workers(tmp_pat
     else:
         assert a[-1] == ['first.test.ts::same'] + (['second.test.ts::same'] if condition == 'complete' else [])
         assert b[-1] == []
+
+
+def test_vitest_catch_report_preserves_full_test_names_on_demand(tmp_path, capsys):
+    from flowguard.intent import vitest
+    cfg, data, tests, records = _catch_example(tmp_path)
+    reach = vitest._catch_reach(cfg, data, records, tests, vitest._test_report(tests), tmp_path / 'web', [])
+    names = [f'test-{i}.test.ts::accepts input' for i in range(5)]
+    reach['sites'][0][-1] = names
+    scope = 'vitest:web'
+    cache.keep_last(cfg, dict(_slot(scope, 10.0), handler_reach=reach),
+                    release=tmp_path / 'plan.json', release_started=9.0)
+    for full in (False, True):
+        assert cli.show_last(cfg, full=full) == 0
+        text = capsys.readouterr().out
+        assert 'not reached: web/app.ts:' in text
+        assert ', '.join(names[:3]) in text
+        assert ('(+2 more; show --last --full)' in text) != full
+        assert (', '.join(names) in text) == full
+    assert report_slot(cfg, scope)['handler_reach'] == reach
 
 
 def test_catch_reports_keep_the_last_complete_observation_in_its_package(tmp_path, capsys):

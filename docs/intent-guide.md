@@ -178,6 +178,8 @@ and whether a newer run started without reporting. An earlier result cannot veri
   remain visible until its package's full run. A package without a current Vite or Vitest configuration is left
   out. The static test reports into that run. A start note without a report identifies an interrupted run above
   the earlier result.
+- `show --last` keeps each finding, reason and location. With more than three reasons, the separate index
+  shows only those shared across locations. Use `show --last --full` for the complete index.
 - Use `show --last --full` for available test IDs, origins of unverified calls, handler reach and cache sizes. A
   7.0 receipt lacking test identities leaves them unknown. The record can identify tests that reached an
   agreement. Inspect their assertions before relying on a call.
@@ -965,7 +967,7 @@ Passing the ledger verifies text and counts. Exercise the failure in a real test
 result and the saved state. In particular, a handler reached during setup can still leave its effect untested.
 
 `python -m flowguard ledger check` summarizes observations. Use `show --last` for individual handlers and
-available test names.
+up to three test names per handler. Use `show --last --full` to see every name recorded for each handler.
 
 - **Reached** means that at least one observed test entered the handler. **Not reached** means none of the
   observed tests entered it. **Unobserved** leaves the answer unknown. A missing source or changed ledger can

@@ -486,7 +486,7 @@ def _run_lines(run, full=False, *, locations=None, has_full=False):
     one of its lines (no budget, no cut, full paths) with its detail indented under it; how many members an
     `act = "ignore"` entry of known.toml covered, when any did; and the unchanged points an explicit comparison
     compared. A standing backlog snapshot names items that were left out even with no budget."""
-    from .signals import Line, STANDING_BACKLOG, saved_backlog
+    from .signals import Line, PLACES, STANDING_BACKLOG, saved_backlog
     version = run.get('version')
     who = f'FlowGuard {version}' if version else 'FlowGuard'
     package = _package(run)
@@ -539,6 +539,10 @@ def _run_lines(run, full=False, *, locations=None, has_full=False):
     if snapshot := next((line for line in run['lines'] if line['name'] == STANDING_BACKLOG), None):
         shown = (Line(**line) for line in run['lines'] if line['kind'] in ('before', 'known') and line is not snapshot)
         lines.extend(saved_backlog(Line(**snapshot), tuple(shown)))
+    # A short index distinguishes what happened at each copy. For longer lists,
+    # keep connections across sites and leave local reasons on the findings above.
+    if not full and len(reasons) > PLACES:
+        reasons = {reason: group for reason, group in reasons.items() if len(group) > 1}
     if len(reasons) > 1 or any(len(group) > 1 for group in reasons.values()):
         lines.append('not compared by reason:')
         for reason, places in sorted(reasons.items(), key=lambda group: (-len(group[1]), group[0])):

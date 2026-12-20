@@ -308,7 +308,7 @@ def _observed_handlers(cfg, evidence, *, vitest=False):
     return {site: tests for site, tests in sites.items() if site[0] not in changed}, sorted(changed)
 
 
-def handler_report(cfg, *, runs=None):
+def handler_report(cfg, *, runs=None, full=False):
     """Keep the last complete observation of each suite separate from its most recent selection."""
     from . import cache as saved
     lines = []
@@ -323,7 +323,7 @@ def handler_report(cfg, *, runs=None):
         try:
             evidence = packages[scope] if scope else saved.handler_reach(cfg)
             if scope or evidence is not None:
-                lines.extend(_reach_lines(cfg, label, evidence, runs is not None, vitest=bool(scope)))
+                lines.extend(_reach_lines(cfg, label, evidence, runs is not None, vitest=bool(scope), full=full))
             elif path(cfg).is_file():
                 previous = saved.previous_pytest(cfg) if runs is None else next((r for r in runs if r['scope'] == saved.REPO), None)
                 if previous and previous.get('run') == 'pytest' and previous.get('stamp') is not None:
@@ -335,7 +335,8 @@ def handler_report(cfg, *, runs=None):
     return [' | '.join(lines)] if lines and runs is None else lines
 
 
-def _reach_lines(cfg, label, evidence, details, *, vitest=False):
+def _reach_lines(cfg, label, evidence, details, *, vitest=False, full=False):
+    from .signals import PLACES
     if not isinstance(evidence, dict) or not isinstance(evidence.get('sites'), list):
         raise MapError('invalid handler observation')
     if not evidence.get('ledger') or evidence['ledger'] != reach_digest(cfg):
@@ -366,7 +367,12 @@ def _reach_lines(cfg, label, evidence, details, *, vitest=False):
     for (file, line, column, owner), tests in sorted(sites.items()):
         position = f'{file}:{line}:{column}' if column else f'{file}:{line}'
         status = 'unobserved' if tests is None else 'reached' if tests else 'not reached'
-        suffix = ' by ' + ', '.join(tests) if tests else ''
+        suffix = ''
+        if tests:
+            shown = tests if full else tests[:PLACES]
+            suffix = ' by ' + ', '.join(shown)
+            if len(shown) < len(tests):
+                suffix += f' (+{len(tests) - len(shown)} more; show --last --full)'
         lines.append(f'{status}: {position} {owner}{suffix}')
     return lines
 
