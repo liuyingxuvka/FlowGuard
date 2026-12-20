@@ -633,28 +633,47 @@ def _finding_state(runs, entry):
 
 
 def _catalog_result(data, item):
-    """Last receipt and whether it needs an input check before reporting success."""
+    """Last receipt and the state needing an input check, if any."""
+    from .loader import item_names
+    from .signals import _ranked_reasons, _reason_summary, split_step
+
     identifier = item['id']
     prefix = f'{item["file"]}::{identifier}['
-    previous = [result for node, result in data['results'].get(identifier, {}).get('items', {}).items()
-                if node.startswith(prefix)]
+    previous = {node: result for node, result in data['results'].get(identifier, {}).get('items', {}).items()
+                if node.startswith(prefix)}
     latest = (data['attempt'] or {}).get('stamp')
-    current = [result for result in previous if latest is not None and result['stamp'] == latest]
+    current = {node: result for node, result in previous.items() if latest is not None and result['stamp'] == latest}
     if not current:
-        stamp = max((result['stamp'] for result in previous if result['stamp'] is not None), default=latest)
-        return (f'not run since {_when(stamp)}' if stamp is not None else 'last run: no result recorded'), False
-    if any(result['verdict'] == 'red' or result.get('contract_failure') for result in current):
-        return 'last run: failed', False
-    if any(result['verdict'] != 'ok' or result.get('before') or result.get('provisional') for result in current):
-        return 'last run: unverified', False
-    if item['kind'] == 'flow' and any(result['kind'] == 'flow' for result in current):
-        return 'last run: passed', True
-    decision = next((result for result in current if result['kind'] == 'rules'), None)
-    contract = decision.get('own_contract') if decision else None
-    if not contract or contract['verdict'] != 'ok' or contract.get('provisional'):
-        return 'last run: unverified', False
+        stamp = max((result['stamp'] for result in previous.values() if result['stamp'] is not None), default=None)
+        return (f'not run since {_when(stamp)}' if stamp is not None else 'last run: no result recorded'), None
+    values = current.values()
+    if any(result['verdict'] == 'red' or result.get('contract_failure') for result in values):
+        return 'last run: failed', None
+    kind = 'flow' if item['kind'] == 'flow' else 'rules'
+    decision = current.get(f'{prefix}{kind}]')
+    if not decision or decision['kind'] != kind:
+        return f'last run: unverified (missing {item["kind"]} result)', None
+    contract = decision.get('own_contract') or {}
+    if contract.get('verdict') == 'red':
+        return 'last run: failed', None
+    unchecked = [result for result in values if result['verdict'] != 'ok']
+    if unchecked:
+        reasons = _ranked_reasons([[split_step(reason)[0] for reason in result.get('grey', ())] for result in unchecked])
+        return f'last run: {len(unchecked)} not compared ({_reason_summary(reasons)}) -> show {identifier}', None
+    if before := [result['before'] for result in values if result.get('before')]:
+        return f'last run: unverified ({_reason_summary(_ranked_reasons(before))})', None
+    if kind == 'rules':
+        expected = item_names(identifier, contract.get('homes', ()))
+        if not contract or any(f'{item["file"]}::{name}' not in current for name in expected):
+            return 'last run: unverified (missing check results)', None
+        if contract.get('verdict') != 'ok' or not contract.get('complete'):
+            return 'last run: unverified (incomplete contract)', None
+    if contract.get('provisional') or any(result.get('provisional') for result in values):
+        return 'last run: checks ran, independent confirmation pending (rerunning alone will not clear this)', 'provisional'
+    if kind == 'flow':
+        return 'last run: passed', 'checked'
     cells = decision['cells']
-    return f'last run: held on {cells} cell{"s" if cells != 1 else ""}', True
+    return f'last run: held on {cells} cell{"s" if cells != 1 else ""}', 'checked'
 
 
 def _known_line(entry, runs=()):

@@ -927,6 +927,20 @@ def _literal_rows(item, full):
 STALE_RESULTS = 'cached results are stale or unverified -> run check'
 
 
+def _checked_result(saved, now, receipt='', state=None):
+    """A known change supersedes the receipt. Unresolved inputs never warrant a pass."""
+    from .deps import changed_inputs
+    from .signals import _ranked_reasons, _reason_summary
+    if not saved or not saved.get('dependencies'):
+        return STALE_RESULTS
+    if changed_inputs(saved, now):
+        return STALE_RESULTS + ' (inputs changed)'
+    if reasons := saved.get('reasons'):
+        notice = f'inputs unverified ({_reason_summary(_ranked_reasons([reasons]))})'
+        return f'{receipt}, {notice}' if state == 'provisional' else notice
+    return receipt
+
+
 def show_catalog(cfg, query, full=False, *, found=None):
     """List rules and their scope, known entries and input problems. `--full` includes each rule's source and
     citing checks. `show rule.<id>` and `show known.<id>` explain one entry. Exit 1 when an input problem is
@@ -953,11 +967,11 @@ def show_catalog(cfg, query, full=False, *, found=None):
         for rule in rules:
             for item in cited.get(rule.id, ()):
                 name = item['id']
-                checks[name], successful = _catalog_result(data, item)
-                if successful:
+                checks[name], state = _catalog_result(data, item)
+                if state:
                     saved = data['deps'].get(name)
-                    if saved and not saved.get('reasons') and saved.get('dependencies'):
-                        pending[name] = saved
+                    if saved and saved.get('dependencies'):
+                        pending[name] = saved, state
                         rids.extend(key.partition(':')[2] for key in saved['dependencies'] if key.startswith('authority:'))
                     else:
                         checks[name] = STALE_RESULTS
@@ -977,11 +991,10 @@ def show_catalog(cfg, query, full=False, *, found=None):
                     from .history import known_pins
                     pins = known_pins(cfg, graph, (entry,))
             if pending:
-                from .deps import Now, stale
+                from .deps import Now
                 now = Now(cfg, graph, archive=archive)
-                for name, saved in pending.items():
-                    if stale(saved, now):
-                        checks[name] = STALE_RESULTS
+                for name, (saved, state) in pending.items():
+                    checks[name] = _checked_result(saved, now, checks[name], state)
     sites = {entry.id: entry for entry in resolved}
     problems = [*found.issues, *unresolved]
     if query != 'rules':     # the entry's own problem, and its file's (an entry of an invalid file is not read)
@@ -2205,9 +2218,9 @@ def show(cfg, query=None, *, full=False, last=False):
             lines.extend('navigation unknown: ' + value for value in item.get('navigation_unknown', []))
             lines.extend(_copy_pointers(graph, index, anchors, item.get('homes', []),
                          item.get('doc', '') + ' ' + item['decides'], full))
-            from .deps import Now, stale
-            if data['results'].get(query) and (not data['deps'].get(query) or stale(data['deps'][query], Now(cfg, graph))):
-                lines.insert(1, STALE_RESULTS)
+            from .deps import Now
+            if data['results'].get(query) and (notice := _checked_result(data['deps'].get(query), Now(cfg, graph))):
+                lines.insert(1, notice)
             from .differences import display      # copy pointers carry project names: escape what the console cannot show
             display('\n'.join(line for line in lines if line))
             return int(bool(data['summary']['errors']))

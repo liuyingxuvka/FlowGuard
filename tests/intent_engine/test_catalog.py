@@ -959,6 +959,97 @@ def test_catalog_quotes_citations_rows_and_actual_pytest_result(tmp_path, capsys
     assert 'last run: failed' in capsys.readouterr().out
 
 
+@pytest.mark.parametrize('together', [True, False])
+@pytest.mark.parametrize('unresolved', [False, True])
+def test_catalog_checks_inputs_before_reporting_independence_or_success(tmp_path, capsys, together, unresolved):
+    # The same files, with or without an earlier independent source (#44).
+    from tests.intent_engine.fixtures.reference_projects import PROJECTS
+    files = PROJECTS['intent']['files'].copy()
+    if unresolved:
+        files['app/orders.py'] += '\n\ndef read_data(path):\n    with open(path) as f:\n        return f.read()\n'
+    if not together:
+        declaration = files.pop('tests/intent/window.py')
+        _commit(tmp_path, files)
+        files = {'tests/intent/window.py': declaration}
+    _commit(tmp_path, files)
+    cfg = load_config(tmp_path)
+    result = run_pytest(tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    for query in ('rule.window', 'rules'):
+        assert cli.show(cfg, query, full=True) == 0
+        shown = capsys.readouterr().out
+        assert ('inputs unverified' in shown) == unresolved and 'run check' not in shown, shown
+        assert ('independent confirmation pending' in shown) == together, shown
+        if together:
+            assert 'checks ran' in shown and 'rerunning alone' in shown, shown
+        if together or unresolved:
+            assert 'held on' not in shown and 'passed' not in shown, shown
+        else:
+            assert 'last run: held on 5 cells' in shown, shown
+    if unresolved:
+        assert cli.show(cfg, 'WINDOW') == 0
+        shown = capsys.readouterr().out
+        assert 'unverified call open in app/orders.py' in shown and 'run check' not in shown, shown
+
+    _write(tmp_path, {'policy.txt': 'At most four days.\n'})
+    assert cli.show(cfg, 'rule.window') == 0
+    shown = capsys.readouterr().out
+    assert 'inputs changed' in shown and 'pending' not in shown and 'held on' not in shown, shown
+
+
+def test_catalog_counts_uncompared_items_and_keeps_missing_or_failed_checks_distinct(tmp_path, capsys, monkeypatch):
+    # One shared reason is still two distinct comparisons. Preserve each detail (#44).
+    cfg = _project(tmp_path, known=None, **{'tests/intent/days.py': """
+        from flowguard.intent import rule
+        @rule('DAYS', decides='duration', source='rule.three-days', fields={'days': int})
+        def DAYS(days):
+            return days <= 3
+    """})
+    _commit(tmp_path)
+    data = cli.cache.read(cfg)
+    data['attempt'] = dict(stamp=1)
+    contract = dict(complete=True, verdict='grey', homes=['app:days'])
+    decision = dict(kind='rules', cells=5, verdict='ok', stamp=1, own_contract=contract, provisional=True)
+    reason = 'uses unavailable binding ValidationError -> strengthen or split the lower contract'
+    prefix = 'tests/intent/days.py::DAYS'
+    items = {prefix + '[rules]': decision}
+    data['results']['DAYS'] = dict(items=items)
+    for kind in ('cells', 'rows'):
+        items[prefix + f'[app.days:{kind}]'] = dict(kind=kind, stamp=1, verdict='grey', grey=[reason])
+    monkeypatch.setattr(cli.cache, 'read', lambda cfg: data)
+
+    def view():
+        assert cli.show(cfg, 'rule.three-days') == 0
+        shown = capsys.readouterr().out
+        assert 'held on' not in shown and 'passed' not in shown and 'pending' not in shown, shown
+        return shown
+
+    shown = view()
+    assert '2 not compared' in shown and shown.count('uses unavailable binding ValidationError') == 1, shown
+    assert shown.count('show DAYS') == 1 and 'run check' not in shown and 'split the lower contract' not in shown, shown
+    assert cli.show(cfg, 'DAYS') == 0
+    assert capsys.readouterr().out.count(reason) == 2
+    contract['verdict'] = 'ok'
+    cells = items[prefix + '[app.days:cells]']
+    cells.update(verdict='red', red=['wrong result'], grey=[])
+    assert 'last run: failed' in view()
+    cells.update(verdict='ok', red=[])
+    rows = items[prefix + '[app.days:rows]']
+    rows.update(verdict='ok', grey=[])
+    decision['before'] = ['citation already missing in SPEC.md']
+    assert 'citation already missing in SPEC.md' in view()
+    del decision['before']
+    contract['complete'] = False
+    assert 'incomplete' in view()
+    contract['complete'] = True
+    rows['stamp'] = 0
+    assert 'missing' in view()
+    del items[prefix + '[app.days:rows]']
+    assert 'missing' in view()
+    del items[prefix + '[rules]']
+    assert 'missing rule result' in view()
+
+
 def test_rule_view_reads_literal_positional_sources_and_limits_claims_about_dynamic_ones(tmp_path, capsys):
     cfg = _project(tmp_path, known=None, **{'tests/intent/days.py': '''
         from flowguard.intent import rule

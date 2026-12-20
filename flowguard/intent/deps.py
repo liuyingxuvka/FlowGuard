@@ -809,10 +809,15 @@ def record(cfg, model, rule, results, graph, now=None, found=None):
                 contracts={child: value for result in entries for child, value in result.get('contracts', {}).items()})
 
 
+def changed_inputs(saved, now):
+    """Known changes for display. Unresolved inputs still preclude reuse, even if none changed."""
+    return [key for key, digest in saved['dependencies'].items() if now(key) != digest]
+
+
 def stale(saved, now):
     if not saved or saved.get('reasons'):
         return ['no complete reusable result']
-    return [key for key, digest in saved['dependencies'].items() if now(key) != digest]
+    return changed_inputs(saved, now)
 
 
 def reusable(data, identifier, now):
