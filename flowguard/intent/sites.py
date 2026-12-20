@@ -200,16 +200,14 @@ def _hook_code(tree, source):
         # Python 3.12+ wraps a generic function in a scope that builds its type parameters.
         code = next(item for item in code.co_consts
                     if isinstance(item, types.CodeType) and item.co_name == source.co_name)
-    # Extracting a closure-free local definition removes its enclosing scope.
-    if source.co_flags & inspect.CO_NESTED and '<locals>' in source.co_qualname:
+    # A closure-free local function or a method on a generic class can still be nested.
+    if source.co_flags & inspect.CO_NESTED:
         code = code.replace(co_flags=code.co_flags | inspect.CO_NESTED)
     return code
 
 
 def _match_body(tree, fdef, fn, source):
     """A traced call stays in this frame. Never run a body that differs from the live one."""
-    if any(value is source for value in tuple(fn.__globals__.values())):
-        raise TraceConflict("the module keeps the function's code object, so its identity must not change")
     fdef.lineno = 1  # the first decorator, when present
     ast.increment_lineno(tree, source.co_firstlineno - 1)
     receivers = {n.func.value.id for n in ast.walk(fdef) if isinstance(n, ast.Call)
@@ -233,7 +231,9 @@ def _original_constants(code, source):
     original = iter(c for c in source.co_consts if c is not True and c is not None)
     constants = tuple(c if c is True or c is None else next(original, c) for c in code.co_consts)
     restored = code.replace(co_consts=constants)
-    if restored != code or next(original, None) is not None:
+    # Python 3.11 can drop trailing constants from a folded branch when the
+    # guard already supplies True. Check every retained slot against the compiler.
+    if restored != code:
         raise TraceConflict('the hook cannot preserve the original constants')
     return restored
 
@@ -361,6 +361,11 @@ def intercepted(fn, callback, *, keep=None, prepared=None, trace=None):
     fn = unwrap(fn)
     if not isinstance(fn, types.FunctionType):
         raise NotMutable('is not a Python function')
+    if trace is not None:
+        # The project can retain the code between tests after the hook was cached.
+        source = installed_origin(fn) or fn.__code__
+        if any(value is source for value in tuple(fn.__globals__.values())):
+            raise TraceConflict("the module keeps the function's code object, so its identity must not change")
     fingerprint = None
     if prepared is not None:
         _imported(fn)  # Every test still checks the file against the bytes read at import.

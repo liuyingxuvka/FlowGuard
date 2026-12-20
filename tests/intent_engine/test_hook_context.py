@@ -378,13 +378,24 @@ def test_recording_takes_the_function_body_without_rerunning_type_parameters(tmp
     from tests.intent_engine.test_hook_source import load
 
     signature = 'pick[T](v: T) -> T' if sys.version_info >= (3, 12) else 'pick(v: int) -> int'
-    write(tmp_path, 'choose.py', f'def {signature}:\n    return v\n')
-    fn = load(tmp_path / 'choose.py').pick
-    original = fn.__code__
-    runtime = Runtime(tmp_path, previous={})
-    with runtime.hook(fn, name='PICK'):
-        assert fn(5) == 5
-    assert len(runtime.readings) == 1 and fn.__code__ is original
+    box = 'Box[T]' if sys.version_info >= (3, 12) else 'Box'
+    write(tmp_path, 'choose.py', f"""\
+def {signature}:
+    return v
+
+class {box}:
+    @staticmethod
+    def size(v: int) -> int:
+        return v
+""")
+    module = load(tmp_path / 'choose.py')
+    for fn in (module.pick, module.Box.size):
+        original = fn.__code__
+        runtime = Runtime(tmp_path, previous={})
+        with runtime.hook(fn, name='PICK'):
+            assert fn.__code__.co_flags == original.co_flags
+            assert fn(5) == 5
+        assert len(runtime.readings) == 1 and fn.__code__ is original
 
 
 def test_blank_line_in_a_multiline_string_cannot_hide_a_real_disagreement(tmp_path):
@@ -419,3 +430,66 @@ def factory():
         assert fn.__code__.co_flags == original.co_flags
         assert fn(5) == 6
     assert len(runtime.readings) == 1 and fn.__code__ is original
+
+
+def test_a_folded_branch_cannot_hide_a_live_disagreement(tmp_path):
+    from tests.intent_engine.test_plugin import run
+
+    write(tmp_path, 'pyproject.toml', '[tool.pytest.ini_options]\npythonpath = ["."]\n')
+    write(tmp_path, 'pickup.py', '''\
+# flowguard: same LIMIT
+def allowed(n):
+    """No limit during the trial."""
+    if False:
+        return n <= 8
+    return True
+''')
+    write(tmp_path, 'delivery.py', '# flowguard: same LIMIT\ndef allowed(n):\n    return n <= 9\n')
+    write(tmp_path, 'tests/test_order.py', 'from pickup import allowed\ndef test_order(): assert allowed(10)\n')
+    native = run(tmp_path, plugin=False)
+    assert native.returncode == 0 and '1 passed' in native.stdout
+    watched = run(tmp_path)
+    assert watched.returncode == 1 and 'red: same LIMIT' in watched.stdout, watched.stdout + watched.stderr
+    assert 'n=10' in watched.stdout and 'pickup.py' in watched.stdout and 'delivery.py' in watched.stdout
+
+
+def test_a_cached_hook_yields_to_a_project_that_later_keeps_the_code(tmp_path):
+    from tests.intent_engine.test_plugin import run
+
+    write(tmp_path, 'pyproject.toml', '[tool.pytest.ini_options]\npythonpath = ["."]\n')
+    write(tmp_path, 'model.py', '# flowguard: same LIMIT\ndef allowed(n):\n    return n <= 8\n')
+    write(tmp_path, 'conftest.py', '''\
+import pytest
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_runtest_protocol(item, nextitem):
+    if item.name == 'test_traced':
+        import model
+        model.expected = model.allowed.__code__
+    return (yield)
+''')
+    write(tmp_path, 'tests/test_trace.py', '''\
+import sys
+import model
+
+def test_plain():
+    assert model.allowed(2)
+
+def test_traced():
+    seen = []
+    def watch(frame, event, arg):
+        if event == 'call' and frame.f_code is model.expected:
+            seen.append(frame.f_locals['n'])
+        return watch
+    previous = sys.gettrace()
+    sys.settrace(watch)
+    try:
+        assert model.allowed(4)
+    finally:
+        sys.settrace(previous)
+    assert seen == [4]
+''')
+    for plugin in (False, True):
+        result = run(tmp_path, plugin=plugin)
+        assert result.returncode == 0 and '2 passed' in result.stdout, result.stdout + result.stderr
+    assert 'not compared: LIMIT' in result.stdout and 'code object' in result.stdout, result.stdout
