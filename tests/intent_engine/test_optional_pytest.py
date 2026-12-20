@@ -115,17 +115,23 @@ def test_optional_collection_keeps_the_original_syntax_error(tmp_path, pytest_si
     assert 'INTERNALERROR' not in result.stdout + result.stderr
 
 
-def test_optional_entrypoint_preserves_early_setup_and_ignores_uninitialized_projects(tmp_path, pytest_site):
+def _plugin_metadata(site):
     import tomllib
 
-    site = tmp_path / 'installed-metadata'
-    shutil.copytree(pytest_site, site)
     metadata = site / 'flowguard_fixture-1.dist-info'
     metadata.mkdir()
     distribution = tomllib.loads((ROOT / 'pyproject.toml').read_text(encoding='utf-8'))
     plugins = distribution['project']['entry-points']['pytest11']
     (metadata / 'entry_points.txt').write_text('[pytest11]\n' + '\n'.join(f'{name} = {module}' for name, module in plugins.items()))
     (metadata / 'METADATA').write_text('Name: flowguard-fixture\nVersion: 1\n')
+    # pytest discovers packages for assertion rewriting from the wheel's file list.
+    (metadata / 'RECORD').write_text('flowguard/__init__.py,,\n')
+
+
+def test_optional_entrypoint_preserves_early_setup_and_ignores_uninitialized_projects(tmp_path, pytest_site):
+    site = tmp_path / 'installed-metadata'
+    shutil.copytree(pytest_site, site)
+    _plugin_metadata(site)
     project = tmp_path / 'project'
     project.mkdir()
     (project / 'app.py').write_text('VALUE = 3\n')
@@ -140,3 +146,44 @@ assert any(type(hook).__module__ == 'flowguard.intent.imports' for hook in sys.m
     assert init(load_config(project)) == 0
     result = _pytest(project, site, installed=True, autoload=True)
     assert result.returncode == 0 and '2 passed' in result.stdout and '0 red' in result.stdout, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize('explicit', [False, True], ids=['autoload', 'explicit'])
+@pytest.mark.parametrize('case', ['ordinary', 'strict', 'warning', 'assertion', 'agreement'])
+def test_check_all_preserves_project_tests_and_warning_policy(tmp_path, explicit, case):
+    from tests.intent_engine.test_cli import project
+
+    _plugin_metadata(tmp_path)
+    environment = {key: value for key, value in os.environ.items() if not key.startswith('PYTEST_')}
+    environment['PYTHONPATH'] = os.pathsep.join((str(ROOT), str(tmp_path)))
+    root, cfg = project(tmp_path, wrong=case == 'agreement')
+    options = '[pytest]\n' + ('' if case == 'ordinary' else 'filterwarnings = error\n')
+    (root / 'pytest.ini').write_text(options)
+    assert init(cfg) == 0
+    if explicit:
+        (root / 'pytest.ini').write_text(options + f'addopts = -p {PLUGIN}\n')
+    action = {'warning': 'warnings.warn("application warning")', 'assertion': 'assert value == 5'}
+    (root / 'tests/test_host.py').write_text(f'''from pathlib import Path
+import warnings
+
+def test_host(request):
+    assert request.config.pluginmanager.has_plugin("flowguard_optional")
+    Path("entered").touch()
+    value = 4
+    {action.get(case, 'assert value == 4')}
+''')
+    failures = {'warning': 'UserWarning: application warning', 'assertion': 'assert 4 == 5',
+                'agreement': 'red: rule LIMIT: days=4: rule False, code True'}
+    host_outcome = 'FAILED' if case in ('warning', 'assertion') else 'PASSED'
+    for command in (('pytest', '-v'), ('flowguard', 'check', '--all')):
+        result = subprocess.run([sys.executable, '-m', *command], cwd=root, env=environment,
+                                capture_output=True, text=True, timeout=120)
+        output = result.stdout + result.stderr
+        assert (root / 'entered').is_file(), output
+        (root / 'entered').unlink()
+        assert 'PytestAssertRewriteWarning' not in output, output
+        assert f'test_host.py::test_host {host_outcome}' in output, output
+        if case in failures:
+            assert result.returncode == 1 and failures[case] in output, output
+        else:
+            assert result.returncode == 0 and '0 red' in output, output
