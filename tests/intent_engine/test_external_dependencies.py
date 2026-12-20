@@ -61,10 +61,11 @@ def test_external_environment_change_is_executed_and_matches_full(tmp_path, monk
     assert 'test_external' in (cfg.cache / 'check-output.txt').read_text()
 
 
-@pytest.mark.parametrize('local_package', [True, False], ids=['package', 'namespace'])
-def test_an_external_provider_cannot_borrow_a_same_named_project_file(tmp_path, monkeypatch, local_package):
+@pytest.mark.parametrize('style', ['package', 'namespace', 'pytest.ini', 'quoted'])
+def test_an_external_provider_cannot_borrow_a_same_named_project_file(tmp_path, monkeypatch, style):
     root, cfg = project(tmp_path)
-    outside = tmp_path / 'outside'
+    local_package = style == 'package'
+    outside = tmp_path / ('outside dir' if style == 'quoted' else 'outside')
     package = 'provider_' + uuid.uuid4().hex
     for folder in (root, outside):
         (folder / package).mkdir(parents=True)
@@ -78,7 +79,12 @@ def test_an_external_provider_cannot_borrow_a_same_named_project_file(tmp_path, 
         f'from {package}.helper import read\ndef test_external(): assert read() == "external"\n')
     paths = [str(outside), '.'] if local_package else ['.', str(outside)]
     config = root / 'pyproject.toml'
-    config.write_text(config.read_text() + '[tool.pytest.ini_options]\npythonpath = ' + json.dumps(paths) + '\n')
+    if style == 'pytest.ini':
+        config.write_text(config.read_text() + '[tool.pytest.ini_options]\npython_files = ["ignored_*.py"]\n')
+        (root / 'pytest.ini').write_text('[pytest]\npythonpath = . ../outside\npython_files = "test_*.py"\n')
+    else:
+        value = json.dumps('. "../outside dir"') if style == 'quoted' else json.dumps(paths)
+        config.write_text(config.read_text() + '[tool.pytest.ini_options]\npythonpath = ' + value + '\n')
     assert cli_fixture.check(cfg, everything=True) == 0
     actual.write_text('def read(): return "changed outside"\n')
     selected = calls(monkeypatch)
@@ -87,6 +93,82 @@ def test_an_external_provider_cannot_borrow_a_same_named_project_file(tmp_path, 
     assert any('tests/test_external.py' in command for command in selected)
     saved = dependency(cfg)
     assert f'{package}/helper.py' in saved and any(package in reason for reason in saved['<unresolved>'])
+
+
+@pytest.mark.parametrize('name, options', [
+    ('.pytest.ini', '[pytest]\npythonpath = "../outside dir" .\n'),
+    ('tox.ini', '[pytest]\npythonpath =\n    .\n    "../outside dir"\n'),
+    ('setup.cfg', '[tool:pytest]\npythonpath = . "../outside dir"\n'),
+    ('pytest.toml', '[pytest]\npythonpath = [".", "../outside dir"]\n'),
+    ('.pytest.toml', '[pytest]\npythonpath = [".", "../outside dir"]\n'),
+    ('pyproject.toml', '[tool.pytest]\npythonpath = [".", "../outside dir"]\n'),
+], ids=['hidden-ini', 'tox', 'setup', 'toml', 'hidden-toml', 'native-pyproject'])
+def test_only_pythonpath_from_the_active_pytest_file_can_supply_a_provider(tmp_path, name, options):
+    root, cfg = project(tmp_path)
+    outside = tmp_path / 'outside dir'
+    outside.mkdir()
+    (outside / 'helper.py').write_text('raise AssertionError("never import")\n')
+    (root / 'helper.py').write_text('VALUE = 3\n')
+    (root / 'tests/test_external.py').write_text('from helper import VALUE\ndef test_external(): assert VALUE == 3\n')
+    assert '<unresolved>' not in dependency(cfg)
+    path = root / name
+    path.write_text(options)
+    native = name.endswith('.toml')
+    active = not native or pytest.version_tuple >= (9,)
+    assert ('<unresolved>' in dependency(cfg)) == active
+    # A dedicated configuration without pythonpath wins over the file above.
+    preferred = 'pytest.toml' if native and pytest.version_tuple >= (9,) else 'pytest.ini'
+    (root / preferred).write_text('[pytest]\n')
+    assert '<unresolved>' not in dependency(cfg)
+
+
+@pytest.mark.parametrize('name', ['pytest.ini', '.pytest.ini'])
+def test_an_empty_ini_can_shadow_the_pyproject_pythonpath(tmp_path, name):
+    root, cfg = project(tmp_path)
+    outside = tmp_path / 'outside'
+    outside.mkdir()
+    (root / 'helper.py').write_text('VALUE = 3\n')
+    (root / 'tests/test_external.py').write_text('from helper import VALUE\ndef test_external(): assert VALUE == 3\n')
+    (root / 'pyproject.toml').write_text('[tool.pytest.ini_options]\npythonpath = ["../outside"]\n')
+    (root / name).write_text('')
+    before = dependency(cfg)
+    assert '<unresolved>' not in before
+    (outside / 'helper.py').write_text('raise AssertionError("never import")\n')
+    after = dependency(cfg)
+    if name == '.pytest.ini' and pytest.version_tuple < (9,):
+        assert '<unresolved>' in after
+    else:
+        assert after == before
+
+
+def test_shadowed_pythonpath_cannot_be_installed_by_the_intent_loader(tmp_path, monkeypatch):
+    root, cfg = project(tmp_path)
+    package = 'provider_' + uuid.uuid4().hex
+    local = root / package
+    local.mkdir()
+    (local / 'helper.py').write_text('VALUE = 3\n')
+    outside = tmp_path / 'outside' / package
+    outside.mkdir(parents=True)
+    (outside / '__init__.py').write_text('')
+    (outside / 'helper.py').write_text('VALUE = 4\n')
+    (root / 'tests/test_flowguard_intent.py').write_text(cli.SENTINEL)
+    (root / 'tests/test_external.py').write_text(
+        f'from {package}.helper import VALUE\ndef test_external(): assert VALUE == 3\n')
+    config = root / 'pyproject.toml'
+    config.write_text(config.read_text() + '[tool.pytest.ini_options]\npythonpath = ["../outside"]\n')
+    (root / 'pytest.ini').write_text('[pytest]\npythonpath = .\n')
+    assert cli_fixture.check(cfg, everything=True) == 0
+    selected = calls(monkeypatch)
+    assert cli_fixture.check(cfg) == 0 and not selected
+
+
+def test_invalid_pytest_configuration_reports_the_parse_error(tmp_path, capsys):
+    root, cfg = project(tmp_path)
+    (root / 'tests/test_flowguard_intent.py').write_text(cli.SENTINEL)
+    (root / 'pytest.ini').write_text('[pytest]\n[pytest]\n')
+    assert cli_fixture.check(cfg, everything=True) == 2
+    error = capsys.readouterr().err
+    assert 'pytest.ini' in error and "section 'pytest' already exists" in error and 'Traceback' not in error
 
 
 def test_new_same_named_external_module_invalidates_saved_inputs_without_importing_it(tmp_path):

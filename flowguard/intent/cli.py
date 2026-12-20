@@ -26,7 +26,8 @@ from flowguard.structure import build
 from flowguard.structure.query import may_share, tokens
 from flowguard.structure.store import RemovedConfigKey
 from . import cache
-from .config import INIT_MARK, NPM_PACKAGE_PROBE, RECORDED_PYTHON, find_root, load_config
+from .config import (INIT_MARK, NPM_PACKAGE_PROBE, RECORDED_PYTHON, find_root, load_config,
+                     _parse_pytest_ini, _pytest_ini_section, _pytest_toml_options, pytest_configuration)
 from .docs import RULES_START
 from .run_report import (BASELINE_FAMILIES as BASELINE_FAMILIES, BRIEF_WIDTH as BRIEF_WIDTH, KNOWN_ORDER as KNOWN_ORDER, KNOWN_WORDS,
                          _brief_backlog_details, _brief_line, _brief_reds, _brief_selection, _catalog_result, _failed_tail, _finding_line,
@@ -3439,7 +3440,7 @@ def _check_selection(cfg: Config, model: object, data: dict, everything: bool, s
         } <= data['results'].get(identifier, {}).get('items', {}).keys())
         with timed_step('test dependencies'):
             records = deps.test_dependencies(cfg, graph, now, analysis=analysis, previous_syntax=data.get('test_syntax'))
-        test_scope = deps.test_scope(cfg)
+        test_scope = deps.test_scope(cfg, options=now.pytest_options)
         def ordinary_file(file):
             path = (cfg.root / file).resolve()
             return test_scope(file) and not path.is_relative_to(cfg.intent) and path != sentinel
@@ -3724,14 +3725,6 @@ def _without_required_plugin(options):
         return options
     kept = [part for index, part in enumerate(parts) if index not in removed]
     return shlex.join(kept) if isinstance(options, str) else kept
-
-
-def _pytest_toml_options(text, external=False):
-    data = tomllib.loads(text.lstrip('\ufeff'))
-    if external:
-        return data.get('pytest', {})
-    pytest_options = data.get('tool', {}).get('pytest', {})
-    return pytest_options.get('ini_options', pytest_options)
 
 
 def _strip_required_toml_plugin(text, external=False):
@@ -4472,52 +4465,6 @@ def _conftest_registration(path, text):
     return None
 
 
-def _pytest_config(root, pyproject_text):
-    """The file pytest reads its options from when that is not pyproject.toml, else None: pytest.toml or
-    .pytest.toml (pytest 9), pytest.ini or .pytest.ini, or tox.ini/setup.cfg with a pytest section while
-    pyproject.toml has none (pytest's order)."""
-    for name in ('pytest.toml', '.pytest.toml', 'pytest.ini', '.pytest.ini'):
-        if (root / name).is_file():
-            return name
-    if re.search(r'^\[tool\.pytest(?:\.ini_options)?\]', pyproject_text, re.M):
-        return None
-    for name, section in (('tox.ini', 'pytest'), ('setup.cfg', 'tool:pytest')):
-        path = root / name
-        if path.is_file() and re.search(r'^\[' + re.escape(section) + r'\]', path.read_text(encoding='utf-8-sig'), re.M):
-            return name
-    return None
-
-
-def _pytest_addopts(root):
-    """Read the effective pytest configuration without importing project files."""
-    pyproject = root / 'pyproject.toml'
-    pyproject_text = pyproject.read_text(encoding='utf-8-sig') if pyproject.is_file() else ''
-    name = _pytest_config(root, pyproject_text)
-    if name is None:
-        return _pytest_toml_options(pyproject_text).get('addopts', '')
-    path = root / name
-    text = path.read_text(encoding='utf-8-sig')
-    if name.endswith('.toml'):
-        return _pytest_toml_options(text, external=True).get('addopts', '')
-    return _parse_pytest_ini(path, text).get(_pytest_ini_section(path), 'addopts', fallback='')
-
-
-def _pytest_ini_section(path):
-    return 'tool:pytest' if path.name == 'setup.cfg' else 'pytest'
-
-
-def _parse_pytest_ini(path, text):
-    import configparser
-    # Pytest's INI reader treats [DEFAULT] as an ordinary section.
-    ini = configparser.ConfigParser(interpolation=None, default_section=None)
-    ini.optionxform = str
-    try:
-        ini.read_string(text.lstrip('\ufeff'), source=str(path))
-    except configparser.Error as error:
-        raise ValueError(str(error)) from error
-    return ini
-
-
 def _strip_required_ini_plugin(path, text):
     ini = _parse_pytest_ini(path, text)
     section = _pytest_ini_section(path)
@@ -4611,17 +4558,12 @@ def _generated_pytest_conftest(cfg, path: Path, source: bytes, *, modules):
     blocked = sys.stdlib_module_names | {'_pytest', 'pytest', 'flowguard'}
     if any(module.partition('.')[0] in blocked for module in modules):
         return False
-    pyproject = cfg.root / 'pyproject.toml'
-    config_text = pyproject.read_text(encoding='utf-8-sig') if pyproject.is_file() else ''
-    if _pytest_config(cfg.root, config_text) is not None:
+    name, options = pytest_configuration(cfg.root)
+    if name is not None:
         return False  # The stand-alone recognizer only knows pyproject's import paths.
-    configured = {folder.resolve() for folder in search_paths(cfg)}
-    options = _pytest_toml_options(config_text)
+    configured = {folder.resolve() for folder in search_paths(cfg, options=options)}
     if options.get('addopts') or os.environ.get('PYTEST_ADDOPTS') or os.environ.get('PYTEST_PLUGINS'):
         return False  # These can change pytest's config source, paths or plugins before registration.
-    extras = options.get('pythonpath', [])
-    for extra in extras.split() if isinstance(extras, str) else extras:
-        configured.add((cfg.root / extra).resolve())
     if any(not folder.is_relative_to(cfg.root) for folder in configured):
         return False
     active = {Path(folder).resolve() for folder in sys.path if isinstance(folder, str)}
@@ -4644,7 +4586,7 @@ def _register_plugin(cfg, text, *, write=Path.write_text, remove=Path.unlink):
     conftest = root / 'conftest.py'
     legacy = root / 'tests/conftest.py'
     marker = root / MARKER
-    name = _pytest_config(root, text)
+    name, _ = pytest_configuration(root, text)
     targets = (conftest, legacy, marker, root / name if name else root / 'pyproject.toml')
     if outside := next((path for path in targets if not path.resolve().is_relative_to(root)), None):
         raise ValueError(f'{outside}: cannot migrate pytest registration outside the project')
@@ -4696,13 +4638,13 @@ def _register_plugin(cfg, text, *, write=Path.write_text, remove=Path.unlink):
     return text
 
 
-def _legacy_bindings(cfg):
+def _legacy_bindings(cfg, options):
     """{folder: (files, modules)} of the Python test files that import a flowguard module this version does not
     have (FlowGuard 0.70's bindings import flowguard.map.facts): pytest cannot collect them."""
     import flowguard
-    from .deps import NORECURSEDIRS, _patterns, _pytest_options, kept_out, test_scope
-    package, scope = Path(flowguard.__file__).parent, test_scope(cfg)
-    skipped = _patterns(_pytest_options(cfg), 'norecursedirs', NORECURSEDIRS)
+    from .deps import NORECURSEDIRS, _patterns, kept_out, test_scope
+    package, scope = Path(flowguard.__file__).parent, test_scope(cfg, options=options)
+    skipped = _patterns(options, 'norecursedirs', NORECURSEDIRS)
     found = {}
     for folder, names, files in os.walk(cfg.root):
         names[:] = [name for name in names if name not in ('node_modules', '__pycache__')
@@ -4726,11 +4668,12 @@ def _legacy_bindings(cfg):
 
 def _legacy_binding_lines(cfg, pyproject_text):
     """What init prints about legacy bindings: the folders and the norecursedirs line that keeps pytest out."""
-    from .deps import NORECURSEDIRS, _patterns, _pytest_options
-    found = _legacy_bindings(cfg)
+    from .deps import NORECURSEDIRS, _patterns
+    name, options = pytest_configuration(cfg.root, pyproject_text)
+    found = _legacy_bindings(cfg, options)
     if not found:
         return []
-    roots = {cfg.rel(cfg.root / value) for value in _patterns(_pytest_options(cfg), 'testpaths', ['.'])}
+    roots = {cfg.rel(cfg.root / value) for value in _patterns(options, 'testpaths', ['.'])}
     lines = []
     obsolete = set()
     for folder, (files, modules) in sorted(found.items()):
@@ -4745,8 +4688,8 @@ def _legacy_binding_lines(cfg, pyproject_text):
             obsolete.add(folder)
     folders = sorted({folder.rpartition('/')[2] for folder in obsolete if folder not in roots | {'.'}})
     if folders:
-        current = _patterns(_pytest_options(cfg), 'norecursedirs', NORECURSEDIRS)
-        where = _pytest_config(cfg.root, pyproject_text) or 'pyproject.toml [tool.pytest.ini_options]'
+        current = _patterns(options, 'norecursedirs', NORECURSEDIRS)
+        where = name or 'pyproject.toml [tool.pytest.ini_options]'
         wanted = [*current, *(f for f in folders if f not in current)]
         # A TOML file takes a list; pytest.ini, tox.ini and setup.cfg take the patterns separated by spaces.
         value = json.dumps(wanted) if where.partition(' ')[0].endswith('.toml') else ' '.join(wanted)
@@ -5234,7 +5177,7 @@ def _plugin_loaded(cfg, graph=None, *, require_wiring=False):
     marked = (cfg.root / MARKER).is_file() and conftest.is_file()
     if marked and not require_wiring:
         return True
-    options = _pytest_addopts(cfg.root)
+    options = pytest_configuration(cfg.root)[1].get('addopts', '')
     parts = shlex.split(options) if isinstance(options, str) else options
     if require_wiring:
         parts = [*(parts if isinstance(parts, list) else ()), *shlex.split(os.environ.get('PYTEST_ADDOPTS', ''))]

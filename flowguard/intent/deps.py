@@ -11,10 +11,10 @@ import locale
 from pathlib import Path
 import site
 import sys
-import tomllib
 
 from flowguard.map.common import content_digest, read_source
 from flowguard.map.requests import offer_path
+from .config import pytest_args as _patterns, pytest_configuration
 from .sources import RULES, cited, parse
 
 
@@ -27,13 +27,7 @@ def file_digest(path):
 
 
 def _pytest_options(cfg):
-    path = cfg.root / 'pyproject.toml'
-    return tomllib.loads(path.read_text(encoding='utf-8-sig')).get('tool', {}).get('pytest', {}).get('ini_options', {}) if path.is_file() else {}
-
-
-def _patterns(options, name, default):
-    value = options.get(name, default)
-    return value.split() if isinstance(value, str) else value
+    return pytest_configuration(cfg.root)[1]
 
 
 # pytest's own default; a project's `norecursedirs` replaces it.
@@ -134,7 +128,8 @@ def own_python_tests(cfg):
     FlowGuard's sentinel. Folders pytest does not enter (`norecursedirs`, a virtual environment: `_environment`)
     are not read, nor node_modules or a version control folder, whatever the project's norecursedirs says."""
     import os
-    scope, skipped = test_scope(cfg), _patterns(_pytest_options(cfg), 'norecursedirs', NORECURSEDIRS)
+    options = _pytest_options(cfg)
+    scope, skipped = test_scope(cfg, options=options), _patterns(options, 'norecursedirs', NORECURSEDIRS)
     for folder, names, files in os.walk(cfg.root):
         names[:] = [name for name in names if name not in ('node_modules', '__pycache__', '.git', '.hg', '.svn')
                     and not _environment(Path(folder, name))
@@ -155,7 +150,8 @@ def static_only(cfg):
 def test_files(cfg, graph, *, now=None):
     """Potential default Python test files; imports and fixtures never execute."""
     now = now or Now(cfg, graph)
-    options, contains = _pytest_options(cfg), test_scope(cfg)
+    options = now.pytest_options
+    contains = test_scope(cfg, options=options)
     functions = _patterns(options, 'python_functions', ['test'])
     classes = _patterns(options, 'python_classes', ['Test'])
     def matches(name, patterns):
@@ -374,11 +370,15 @@ class Now:
         return found[1]
 
     @cached_property
+    def pytest_options(self):
+        return _pytest_options(self.cfg)
+
+    @cached_property
     def external_tops(self):
         """Names also available on pytest's external pythonpath. Never import a package to look inside it."""
         from ..structure.paths import project_code
 
-        roots = ((self.cfg.root / name).resolve() for name in _patterns(_pytest_options(self.cfg), 'pythonpath', []))
+        roots = ((self.cfg.root / name).resolve() for name in _patterns(self.pytest_options, 'pythonpath', []))
         outside = [path for path in roots if path != self.cfg.root and not project_code(str(path), self.cfg.root)]
         if not outside:
             return set()

@@ -5,7 +5,9 @@ import fnmatch
 from functools import cache
 import os
 from pathlib import Path
+import shlex
 import sys
+import tomllib
 from dataclasses import dataclass, field
 
 _INSERTED_PATHS = set()
@@ -105,13 +107,81 @@ def load_config(root=None):
     return cfg
 
 
-def search_paths(cfg):
+def _pytest_toml_options(text, external=False):
+    data = tomllib.loads(text.lstrip('\ufeff'))
+    if external:
+        return data.get('pytest', {})
+    pytest_options = data.get('tool', {}).get('pytest', {})
+    return pytest_options.get('ini_options', pytest_options)
+
+
+def _pytest_ini_section(path):
+    return 'tool:pytest' if path.name == 'setup.cfg' else 'pytest'
+
+
+def _parse_pytest_ini(path, text):
+    import configparser
+    # Pytest's INI reader treats [DEFAULT] as an ordinary section.
+    ini = configparser.ConfigParser(interpolation=None, default_section=None)
+    ini.optionxform = str
+    try:
+        ini.read_string(text.lstrip('\ufeff'), source=str(path))
+    except configparser.Error as error:
+        raise ValueError(str(error)) from error
+    return ini
+
+
+def _pytest9():
+    """Inspect the active pytest or its distribution without importing project code."""
+    from importlib.metadata import version
+    if 'pytest' in sys.modules:
+        return sys.modules['pytest'].version_tuple >= (9,)
+    return int(version('pytest').partition('.')[0]) >= 9
+
+
+def pytest_configuration(root, pyproject_text=None):
+    """The one pytest file in force at the project root and its options, without starting a session.
+    During init the pyproject text can include edits not written yet.
+    """
+    from ..structure.store import project_config
+
+    for name in ('pytest.toml', '.pytest.toml', 'pytest.ini', '.pytest.ini', 'pyproject.toml', 'tox.ini', 'setup.cfg'):
+        if name == 'pyproject.toml':
+            table = (project_config(root, section='pytest') if pyproject_text is None else
+                     tomllib.loads(pyproject_text.lstrip('\ufeff')).get('tool', {}).get('pytest', {}))
+            if 'ini_options' in table:
+                return None, table['ini_options']
+            if table and _pytest9():
+                return None, table
+            continue
+        path = root / name
+        if not path.is_file() or name.endswith('.toml') and not _pytest9():
+            continue
+        text = path.read_text(encoding='utf-8-sig')
+        if name.endswith('.toml'):
+            return name, _pytest_toml_options(text, external=True)
+        ini = _parse_pytest_ini(path, text)
+        section = _pytest_ini_section(path)
+        if section in ini:
+            return name, dict(ini[section])
+        # An empty .pytest.ini does not mask the next configuration in pytest 8.
+        if name == 'pytest.ini' or name == '.pytest.ini' and _pytest9():
+            return name, {}
+    return None, {}
+
+
+def pytest_args(options, name, default):
+    """Pytest splits INI strings as shell arguments. Array items already have their boundaries."""
+    value = options.get(name, default)
+    return shlex.split(value) if isinstance(value, str) else value
+
+
+def search_paths(cfg, *, options=None):
     """The folders setup_path puts first on sys.path: the root, its roots, pytest's configured pythonpath and
     the import base of each intent file."""
-    from ..structure.store import project_config
-    ini = project_config(cfg.root, section='pytest').get('ini_options', {})
-    extras = ini.get('pythonpath', [])
-    extras = extras.split() if isinstance(extras, str) else extras
+    if options is None:
+        _, options = pytest_configuration(cfg.root)
+    extras = pytest_args(options, 'pythonpath', [])
     paths = [cfg.root, *cfg.roots, *(cfg.root / part for part in extras)]
     for file in intent_files(cfg):
         base = file.parent

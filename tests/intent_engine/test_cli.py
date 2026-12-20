@@ -466,10 +466,16 @@ def test_init_registers_the_plugin_once_and_removes_the_conftest_line_an_older_i
 def test_init_with_pytest_toml_registers_the_plugin_where_pytest_reads_it(tmp_path, capsys):
     # pytest 9 reads pytest.toml before pyproject.toml. Migrate the effective option and keep the other paths.
     root, cfg = project(tmp_path)
-    (root / 'pytest.toml').write_text('[pytest]\ntestpaths = ["tests"]\naddopts = ["-rA", "-pflowguard.intent.plugin"]\n')
+    initial = '[pytest]\ntestpaths = ["tests"]\naddopts = ["-rA", "-pflowguard.intent.plugin"]\n'
+    (root / 'pytest.toml').write_text(initial)
     assert cli.init(cfg) == 0
-    assert 'ini_options' not in (root / 'pyproject.toml').read_text()
-    assert tomllib.loads((root / 'pytest.toml').read_text())['pytest'] == {'testpaths': ['tests'], 'addopts': ['-rA']}
+    if pytest.version_tuple >= (9,):
+        assert 'ini_options' not in (root / 'pyproject.toml').read_text()
+        assert tomllib.loads((root / 'pytest.toml').read_text())['pytest'] == {'testpaths': ['tests'], 'addopts': ['-rA']}
+    else:
+        # pytest 8 ignores pytest.toml and locates the root through the INI table in pyproject.toml.
+        assert (root / 'pytest.toml').read_text() == initial
+        assert tomllib.loads((root / 'pyproject.toml').read_text())['tool']['pytest']['ini_options'] == {}
     assert (root / 'conftest.py').is_file()
     assert cli_fixture.main(['--root', str(root), 'check']) == 0     # the sentinel finds the plugin loaded
 
