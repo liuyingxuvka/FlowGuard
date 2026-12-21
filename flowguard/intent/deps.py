@@ -183,11 +183,11 @@ def static_only(cfg):
     return bool(npm_packages(cfg.root)) and not own_python_tests(cfg)
 
 
-def test_files(cfg, graph, *, now=None):
-    """Potential default Python test files; imports and fixtures never execute."""
+def test_files(cfg, graph, *, now=None, explicit=None):
+    """Potential default or explicitly named Python test files. Never execute imports or fixtures."""
     now = now or Now(cfg, graph)
     options = now.pytest_options
-    contains = test_scope(cfg, options=options)
+    contains = test_scope(cfg, options=options) if explicit is None else explicit.__contains__
     functions = _patterns(options, 'python_functions', ['test'])
     classes = _patterns(options, 'python_classes', ['Test'])
     def matches(name, patterns):

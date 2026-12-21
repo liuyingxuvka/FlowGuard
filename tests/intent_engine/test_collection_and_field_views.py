@@ -95,6 +95,7 @@ def test_field_views_count_direct_test_imports_and_place_fixtures_last(tmp_path)
         'tests/test_direct.py': 'from app.room import Room\n\ndef test_direct(): pass\n',
         'tests/test_indirect.py': 'from app.route import Room\n\ndef test_indirect(): pass\n',
         'checks/test_extra.py': 'from app.room import Room\n\ndef test_extra(): pass\n',
+        'app/test_inputs.py': 'from app.room import Room\n\ndef read_data(): return Room()\n',
         'tests/test_fixtures.py': 'from app.room import Room\n\ndef scenario(r: Room):\n' + '    r.reserved = True\n' * 18,
     })
     lines = show(root, 'Room.reserved')
@@ -107,6 +108,8 @@ def test_field_views_count_direct_test_imports_and_place_fixtures_last(tmp_path)
     lines = show(root, 'Room.reserved', '--full')
     assert "test tests/test_indirect.py imports a writer's module (through 1 import)" in lines
     assert sum(line.startswith('test fixture (not held):') for line in lines) == 18
+    assert any(line.startswith("test checks/test_extra.py imports a writer's module") for line in lines)
+    assert not any(line.startswith("test app/test_inputs.py") for line in lines)
     assert any("outside pytest's default discovery (testpaths, python_files, norecursedirs); "
                'a command that names the file still runs it; named by .github/workflows/ci.yml' in line for line in lines)
 

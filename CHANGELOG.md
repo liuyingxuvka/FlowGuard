@@ -11,6 +11,8 @@ decisions. The next check refreshes cached map records whose role changed.
 - Checks use the collection settings from each revision when comparing a rule's
   location. An unreadable earlier setting is reported as unverified. Correcting it
   no longer hides a new misspelled rule.
+- Field navigation still names tests run explicitly outside normal collection.
+  A production loader importing the same module does not count as a test.
 
 ## v8.0.1 - 2026-12-20 - Preserve project checks and explain missing evidence
 

@@ -2696,6 +2696,14 @@ class MapHandle:
                     else:
                         frontier.appendleft(src)
         tests = {file for file, in con.execute('SELECT path FROM file WHERE is_test = 1')}
+        # A separately invoked suite can import a writer without being part of default discovery.
+        # Reuse the static test recognizer for just those files. A data loader alone is not a test.
+        possible = {file for module, file in modules if module in distances and file not in tests
+                    and file.endswith('.py') and is_test_file(file)}
+        if possible:
+            from ..intent.config import Config
+            from ..intent.deps import test_files
+            tests.update(test_files(Config(self.root), self, explicit=possible))
         found = dict.fromkeys(tests & file_set, 0)
         for module, file in modules:
             if file in tests and module in distances:
