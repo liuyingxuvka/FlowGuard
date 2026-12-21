@@ -608,3 +608,98 @@ def test_function_selector_does_not_bind_a_reassigned_js_name(tmp_path, capsys):
     assert cli.main(['--root', str(root), 'show', 'sample']) == 1
     shown = capsys.readouterr().out
     assert 'site calc.js:turn' not in shown and shown.count('calc.js:1') == 1 and 'also assigned' in shown, shown
+
+
+@pytest.mark.parametrize('configuration', [
+    {'pyproject.toml': '[tool.pytest.ini_options]\ntestpaths = ["checks"]\n'},
+    {'pytest.ini': '[pytest]\ntestpaths = checks\n',
+     'pyproject.toml': '[tool.pytest.ini_options]\ntestpaths = ["app"]\n'},
+    {'setup.cfg': '[tool:pytest]\npython_files = spec_*.py\n'},
+    {'tox.ini': '[pytest]\nnorecursedirs = app\n'},
+])
+@pytest.mark.parametrize('filename', ['test_series.py', 'load_test.py'])
+def test_data_loader_outside_collection_keeps_its_production_link(tmp_path, capsys, configuration, filename):
+    path = 'app/' + filename
+    code = '# flowguard: rule sample\ndef read_series(): return 7\n'
+    site = f'{path}:read_series'
+    root = _tree(tmp_path, **configuration, **{path: code, 'checks/test_ok.py': 'def test_ok(): pass\n'})
+    assert f'site {site}' in _show(root, capsys, 'rule.sample')
+    assert 'rule.sample governs this' in _show(root, capsys, site)
+    _write(root, {path: code.replace('7', '8')})
+    output, lines = _static(root, capsys)
+    assert [row['places'] for row in _find(lines)] == [[site]], output
+    assert 'now governs' not in output and 'no longer governs' not in output
+    _write(root, {path: 'def read_series(): return 8\n'})
+    _, removed = _static(root, capsys)
+    assert any(row['kind'] == 'loosened' and f'rule.sample no longer governs {site}' in row['text']
+               for row in removed), removed
+
+
+def test_rule_link_follows_the_collection_configuration_at_each_revision(tmp_path, capsys):
+    path = 'app/test_data.py'
+    root = _tree(tmp_path, **{'pytest.ini': '[pytest]\ntestpaths = checks\n',
+                              'checks/test_ok.py': 'def test_ok(): pass\n',
+                              path: '# flowguard: rule sample\ndef test_batch(): return 4\n'})
+    _git(root, 'rm', '-q', 'pytest.ini')
+    _, removed = _static(root, capsys)
+    assert any(row['kind'] == 'loosened' and f'rule.sample no longer governs {path}:test_batch' in row['text']
+               for row in removed), removed
+    assert f'test link {path}::test_batch' in _show(root, capsys, 'rule.sample')
+
+
+@pytest.mark.parametrize('name', ['checks/test_batch.py', 'checks/tests/helper.py', 'conftest.py'])
+def test_collectable_files_and_test_helpers_never_become_production_links(tmp_path, capsys, name):
+    root = _tree(tmp_path, **{'pytest.ini': '[pytest]\ntestpaths = checks\n',
+                              'checks/test_ok.py': 'def test_ok(): pass\n'})
+    _write(root, {name: '# flowguard: rule sample\ndef read_series(): return 7\n'})
+    output, _ = _static(root, capsys, exit_code=1)
+    assert 'no statically named test' in output
+
+
+def test_moving_a_loader_into_and_out_of_pytest_rebuilds_only_its_role(tmp_path, capsys):
+    from contextlib import closing
+    from flowguard.structure import build
+
+    path = 'app/test_cases.py'
+    root = _tree(tmp_path, **{'pytest.ini': '[pytest]\ntestpaths = checks\n',
+                              'checks/test_ok.py': 'def test_ok(): pass\n',
+                              path: '# flowguard: rule sample\ndef read_batch(): return 4\n'})
+    def kinds():
+        with closing(build(root)) as graph:
+            return {n['qual']: n['kind'] for n in graph.nodes(file=path) if n['qual'] == 'read_batch'}
+
+    assert kinds() == {'read_batch': 'function'}
+    assert 'rule.sample governs this' in _show(root, capsys, f'{path}:read_batch')
+    _write(root, {'pytest.ini': '[pytest]\ntestpaths = checks app\n'})
+    assert kinds() == {'read_batch': 'test'}
+    assert 'no statically named test' in _static(root, capsys, exit_code=1)[0]
+    _write(root, {'pytest.ini': '[pytest]\ntestpaths = checks\n'})
+    assert kinds() == {'read_batch': 'function'}
+    text, lines = _static(root, capsys)
+    assert not any(row['kind'] in {'loosened', 'recorded'} for row in lines), text
+    assert 'rule.sample governs this' in _show(root, capsys, f'{path}:read_batch')
+
+
+def test_historical_loader_has_the_same_role_and_fingerprint_as_the_original(tmp_path):
+    from contextlib import closing
+    from flowguard.intent.config import load_config
+    from flowguard.intent.owners import Change
+    from flowguard.intent.sources import historical_site_pin, site_pin
+    from flowguard.structure import build
+
+    path = 'app/test_data.py'
+    site = f'{path}:load_batch'
+    root = _tree(tmp_path, **{'pytest.ini': '[pytest]\ntestpaths = checks\n',
+                              'checks/test_ok.py': 'def test_ok(): pass\n',
+                              path: '# flowguard: rule sample\ndef load_batch(): return 5\n'})
+    with closing(build(root)) as graph:
+        saved = site_pin(graph, site)
+        assert saved
+    _git(root, 'rm', '-q', 'pytest.ini', 'checks/test_ok.py')
+    _write(root, {path: 'def test_one(): pass\n'})
+    with closing(build(root)) as graph:
+        baseline = Change(load_config(root), graph, 'HEAD')
+        assert historical_site_pin(graph, baseline.baseline, site, baseline.module(path), {}) == saved
+        for record in (baseline.old_record(path, ['nodes']), baseline.old_facts(path)):
+            assert [(node['kind'], node['fp']) for node in record['nodes'] if node['qual'] == 'load_batch'] == [
+                ('function', saved)]

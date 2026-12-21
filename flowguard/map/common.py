@@ -988,11 +988,15 @@ def is_archived(path, patterns):
 
 
 
+def in_test_directory(path: str) -> bool:
+    parts = path.split("/")[:-1]
+    return "tests" in parts or "test" in parts or "__tests__" in parts
+
+
 def is_test_file(path: str) -> bool:
     name = path.rsplit("/", 1)[-1]
-    parts = path.split("/")[:-1]
     return (name.startswith("test_") or name.endswith("_test.py") or ".test." in name
-            or ".spec." in name or "tests" in parts or "test" in parts or "__tests__" in parts)
+            or ".spec." in name or in_test_directory(path))
 
 
 

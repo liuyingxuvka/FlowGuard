@@ -74,14 +74,32 @@ def _root_match(parts, pattern):
     return bool(parts) and fnmatch.fnmatch(parts[0], pattern[0]) and _root_match(parts[1:], pattern[1:])
 
 
-def test_scope(cfg, *, options=None, change=None):
+def collection_rules(cfg, *, previous=None, previous_files=None):
+    """One pytest configuration for rule links and ambiguous filenames at a given revision."""
+    from flowguard.structure.store import UnreadableConfig
+
+    try:
+        filename, options = pytest_configuration(cfg.root, previous=previous)
+        location = filename or 'pyproject.toml'
+        if not isinstance(options, dict):
+            raise ValueError(f'{location}: pytest options (ini_options) must be a table')
+        for key in ('python_files', 'python_functions', 'python_classes', 'testpaths', 'norecursedirs'):
+            if not isinstance(options.get(key, []), (str, list)) or not all(
+                    isinstance(item, str) and item for item in _patterns(options, key, [])):
+                raise ValueError(f'{location}: pytest {key} needs nonempty string patterns')
+    except ValueError as error:
+        raise UnreadableConfig(str(error)) from error
+    return options, test_scope(cfg, options=options, previous_files=previous_files)
+
+
+def test_scope(cfg, *, options=None, previous_files=None):
     """pytest's configured default file scope, never production testfile APIs: `testpaths`, `python_files`
     and the folders `norecursedirs` keeps pytest out of (below a testpaths entry, `kept_out`)."""
     options = _pytest_options(cfg) if options is None else options
     selected = _patterns(options, 'testpaths', [])
-    if change and selected:
+    if previous_files is not None and selected:
         # A deleted file can still be an earlier test. Use the old roots too.
-        names = {Path(file) for file in change.graph._baseline_files(change.baseline)}
+        names = {Path(file) for file in previous_files()}
         names.update(p for file in tuple(names) for p in file.parents)
         roots = [Path(value) for value in selected]
         paths = [cfg.root / name for name in names if any(
@@ -96,7 +114,7 @@ def test_scope(cfg, *, options=None, change=None):
             kept_out(folder, skipped) for folder in path.parents if folder != base and folder.is_relative_to(base))
     def contains(relative):
         path = (cfg.root / relative).resolve()
-        return (path.is_relative_to(cfg.root) and (change is not None or path.is_file()) and path.suffix == '.py'
+        return (path.is_relative_to(cfg.root) and (previous_files is not None or path.is_file()) and path.suffix == '.py'
                 and any(recursed(path, base) for base in paths)
                 and any(fnmatch.fnmatchcase(path.name, pattern) for pattern in patterns))
     return contains

@@ -893,6 +893,23 @@ class MapHandle:
             held[blob] = git_run(self.root, 'cat-file', 'blob', blob).stdout
         return held[blob]
 
+    def _baseline_pytest(self, revision):
+        from functools import partial
+        from ..intent.config import Config
+        from ..intent.deps import collection_rules
+
+        pinned = self._baseline_revision(revision)
+        cached = self._derived.setdefault('baseline_pytest', {})
+        if pinned not in cached or pinned == ':':
+            cached[pinned] = collection_rules(Config(self.root), previous=partial(self._baseline_bytes, pinned),
+                                              previous_files=partial(self._baseline_files, pinned))
+        return cached[pinned]
+
+    def _baseline_role(self, revision, path, is_test):
+        if is_test and path.endswith('.py') and not store._test_support(path):
+            return self._baseline_pytest(revision)[1](path)
+        return is_test
+
     def _baseline_facts(self, revision, path, module, is_test=False, *, repair_parts=False):
         """Rebuildable source facts, shared by every baseline query of this map.
 
@@ -903,6 +920,7 @@ class MapHandle:
         blob = self._baseline_object(revision, path)
         if blob is None:
             return {}
+        is_test = self._baseline_role(revision, path, is_test)
         key = self._baseline_key(revision, blob, path, module, is_test)
         facts = self._derived.setdefault('baseline_facts', {})
         if key not in facts:
@@ -960,6 +978,7 @@ class MapHandle:
         blob = self._baseline_object(revision, path)
         if blob is None:
             return None
+        is_test = self._baseline_role(revision, path, is_test)
         key = self._baseline_key(revision, blob, path, module, is_test)
         parts = self._derived.setdefault('baseline_parts', {})
         whole = self._derived.get('baseline_facts', {})
@@ -985,6 +1004,7 @@ class MapHandle:
         blob = self._baseline_object(revision, path)
         if blob is None:
             return {}
+        is_test = self._baseline_role(revision, path, is_test)
         key = self._baseline_key(revision, blob, path, module, is_test)
         if key not in self._derived.get('baseline_facts', {}):
             listed = self.con.execute('SELECT v FROM meta WHERE k=?', (key + ':',)).fetchone()

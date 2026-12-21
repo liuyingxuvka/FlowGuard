@@ -139,25 +139,31 @@ def _pytest9():
     return int(version('pytest').partition('.')[0]) >= 9
 
 
-def pytest_configuration(root, pyproject_text=None):
+def pytest_configuration(root, pyproject_text=None, *, previous=None):
     """The one pytest file in force at the project root and its options, without starting a session.
     During init the pyproject text can include edits not written yet.
+    For an earlier revision, read each candidate from that same revision (None means absent).
     """
     from ..structure.store import project_config
 
     for name in ('pytest.toml', '.pytest.toml', 'pytest.ini', '.pytest.ini', 'pyproject.toml', 'tox.ini', 'setup.cfg'):
+        path = root / name
+        if previous is None and name != 'pyproject.toml' and not path.is_file():
+            continue
+        data = previous(name) if previous is not None else None
+        if previous is not None and data is None:
+            continue
         if name == 'pyproject.toml':
-            table = (project_config(root, section='pytest') if pyproject_text is None else
+            table = (project_config(root, section='pytest', data=data) if pyproject_text is None else
                      tomllib.loads(pyproject_text.lstrip('\ufeff')).get('tool', {}).get('pytest', {}))
             if 'ini_options' in table:
                 return None, table['ini_options']
             if table and _pytest9():
                 return None, table
             continue
-        path = root / name
-        if not path.is_file() or name.endswith('.toml') and not _pytest9():
+        if name.endswith('.toml') and not _pytest9():
             continue
-        text = path.read_text(encoding='utf-8-sig')
+        text = data.decode('utf-8-sig') if data is not None else path.read_text(encoding='utf-8-sig')
         if name.endswith('.toml'):
             return name, _pytest_toml_options(text, external=True)
         ini = _parse_pytest_ini(path, text)

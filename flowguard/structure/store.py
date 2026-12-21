@@ -27,7 +27,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from flowguard.map.common import CACHE_RELDIR, CACHE_TIMEOUT, DEFAULT_IGNORE, MapError, begin_write, cache_dir, \
-    content_digest, is_test_file, matches_any, read_source, timed_step
+    content_digest, in_test_directory, is_test_file, matches_any, read_source, timed_step
 from flowguard.map.discover import _class_ref, _constructor_calls, _injected_classes, _resolve, _resolve_injected, _scope_imports
 from flowguard.map.inventory import list_files
 from . import analysis as fgs
@@ -830,6 +830,22 @@ def _is_test(rel: str) -> bool:
     return is_test_file(rel) or rel.endswith("conftest.py")
 
 
+def _test_support(path):
+    return in_test_directory(path) or Path(path).name == 'conftest.py'
+
+
+def _test_roles(root, files):
+    """Only a Python filename outside test support folders needs disambiguating."""
+    tests = {f for f in files if _is_test(f)}
+    ambiguous = {f for f in tests if f.endswith('.py') and not _test_support(f)}
+    if ambiguous:
+        from flowguard.intent.config import Config
+        from flowguard.intent.deps import collection_rules
+        _, collected = collection_rules(Config(root))
+        tests.difference_update(f for f in ambiguous if not collected(f))
+    return tests
+
+
 @timed_step('map build')
 def build(root, db_path=None, *, roots=None, force=False, workers=None, _retired_paths=None, _source_bytes=None) -> dict:
     """Commit one complete map build, or leave the last complete build unchanged.
@@ -1043,8 +1059,9 @@ def _plan(con, root, disk, roots, force, memo) -> dict:
     entries read from a file's bytes and the top-level names installed outside the repository for the second plan of
     the same build."""
     py, python_files, blobs, shas = disk['py'], disk['python_files'], disk['blobs'], disk['shas']
-    old = {p: (s, n, sp) for p, s, n, sp in con.execute("SELECT path, sha, names, syspath FROM file")}
-    changed = {f for f in py if f not in old or old[f][0] != shas[f]}
+    old = {p: (s, n, sp, t) for p, s, n, sp, t in con.execute("SELECT path, sha, names, syspath, is_test FROM file")}
+    tests = _test_roles(root, py)
+    changed = {f for f in py if f not in old or old[f][0] != shas[f] or old[f][3] != (f in tests)}
     _, previous = stored_readers(con)
     if force or previous is None:
         changed = set(py)
@@ -1102,7 +1119,7 @@ def _plan(con, root, disk, roots, force, memo) -> dict:
     renamed = {f for f in py if f not in changed and old[f][1] != json.dumps(file_names[f])}
     return dict(changed=changed, removed=removed, renamed=renamed, redo=changed | renamed, roots_changed=roots_changed,
                 syspath=syspath, found_roots=found_roots, file_names=file_names, every=every, multi=multi,
-                old_files=old, old_roots=old_roots, root_diagnostics=root_diagnostics, same_reader=same_reader,
+                old_files=old, tests=tests, old_roots=old_roots, root_diagnostics=root_diagnostics, same_reader=same_reader,
                 link_changed=link_changed, changes=bool(changed or removed or renamed or roots_changed or not same_reader))
 
 
@@ -1119,14 +1136,14 @@ def _unchanged(con, disk, plan) -> dict:
 def _facts_key(f, disk, plan) -> tuple:
     """What one file's extracted facts depend on: its path, its bytes, its module name and the readers with their
     context."""
-    return f, disk['shas'][f], plan['file_names'][f][0][0], disk['readers']['source'][language_for(f)]
+    return f, disk['shas'][f], plan['file_names'][f][0][0], f in plan['tests'], disk['readers']['source'][language_for(f)]
 
 
 def _parse(root, disk, plan, workers, ready) -> int:
     """Extract the files `plan` parses again that `ready` does not hold yet into `ready` (by `_facts_key`); the number
     of processes the extraction used."""
     order = [f for f in sorted(plan['redo']) if _facts_key(f, disk, plan) not in ready]
-    extracted, used = extract_all(root, [(f, disk['blobs'][f], plan['file_names'][f][0][0], _is_test(f)) for f in order],
+    extracted, used = extract_all(root, [(f, disk['blobs'][f], plan['file_names'][f][0][0], f in plan['tests']) for f in order],
                                   workers=workers)
     ready.update(zip((_facts_key(f, disk, plan) for f in order), extracted))
     return used
@@ -1276,7 +1293,7 @@ def _build(con, root, roots, force, workers, memo, ready, clock):
     stats["workers"] = max(clock['workers'], _parse(root, disk, plan, workers, ready))
     for f in sorted(redo):                            # stored in path order whatever process read the file
         clock['phase'] = f'store {f}'
-        _store_file(con, f, ready.pop(_facts_key(f, disk, plan)), shas[f], file_names[f], _is_test(f), build_no)
+        _store_file(con, f, ready.pop(_facts_key(f, disk, plan)), shas[f], file_names[f], f in plan['tests'], build_no)
         stats["parsed"] += 1
     t_extract = time.perf_counter()
     for f in removed:

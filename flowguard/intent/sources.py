@@ -1919,17 +1919,12 @@ def _previous_pointers(change, current):
     return previous, unknown
 
 
-def _test_name(cfg, data, change):
+def _test_name(cfg, change):
     """Static file and name patterns only. Selection, parameter IDs and execution belong to pytest."""
-    from .deps import _patterns, test_scope
-    from flowguard.structure.store import project_config, UnreadableConfig
-    keys = ('python_files', 'python_functions', 'python_classes', 'testpaths', 'norecursedirs')
-    types = {'ini_options': 'a table', **{'ini_options.' + key: 'a string or an array' for key in keys}}
-    options = project_config(cfg.root, data=data, section='pytest', keys=types).get('ini_options', {})
-    for key in keys:
-        if not all(isinstance(item, str) and item for item in _patterns(options, key, [])):
-            raise UnreadableConfig(f'pyproject.toml: pytest {key} needs nonempty string patterns')
-    within = test_scope(cfg, options=options, change=change)
+    from .deps import _patterns, collection_rules
+    from flowguard.structure.store import _test_support
+
+    options, within = change.graph._baseline_pytest(change.baseline) if change else collection_rules(cfg)
     functions = _patterns(options, 'python_functions', ['test'])
     classes = _patterns(options, 'python_classes', ['Test'])
 
@@ -1939,7 +1934,8 @@ def _test_name(cfg, data, change):
     def name(file, link):
         parts = link['name'].split('.')
         if not within(file):
-            return False, ''
+            # A test-data loader outside collection can own a rule. Keep test support files distinct.
+            return _test_support(file), ''
         if ((len(parts) == 1 or len(parts) == 2 and link['method'] and fits(parts[0], classes))
                 and fits(parts[-1], functions)):
             return True, '::'.join(parts)
@@ -1959,9 +1955,8 @@ def _linked(cfg, found, rows, *, change=None):
     sites, tests, broken, unknown = {}, {}, {}, {}
     python = {file for file in rows if file.endswith('.py')}
     if python:
-        data = (change.graph._baseline_bytes(change.baseline, 'pyproject.toml') or b'') if change else None
         try:
-            test_name = _test_name(cfg, data, change)
+            test_name = _test_name(cfg, change)
         except UnreadableConfig as error:
             if not change:
                 raise
@@ -1975,8 +1970,8 @@ def _linked(cfg, found, rows, *, change=None):
             if not problem:
                 if file in unknown:
                     continue
-                is_test, test = test_name(file, link) if file in python else (False, test)
-                if (_is_test(file) or is_test) and not test:
+                is_test, test = test_name(file, link) if file in python else (_is_test(file), test)
+                if is_test and not test:
                     problem = NO_TEST_NAME
             if problem:
                 broken.setdefault((file, identifier, name or test, problem), []).append(link['line'])
