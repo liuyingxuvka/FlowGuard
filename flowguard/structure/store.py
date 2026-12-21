@@ -842,7 +842,7 @@ def _test_roles(root, files):
         from flowguard.intent.config import Config
         from flowguard.intent.deps import collection_rules
         _, collected = collection_rules(Config(root))
-        tests.difference_update(f for f in ambiguous if not collected(f))
+        tests.difference_update(f for f in ambiguous if not collected(f, include_support=True))
     return tests
 
 

@@ -298,3 +298,45 @@ def test_the_default_scope_leaves_out_what_norecursedirs_keeps_pytest_out_of_as_
     collected = {line.partition('::')[0] for line in run.stdout.splitlines() if '::' in line}
     scope = deps.test_scope(cli.load_config(root))
     assert {name for name in files if scope(name)} == collected, (run.stdout, run.stderr)
+
+
+@pytest.mark.parametrize('paths,pattern', [
+    ('checks', 'checks/test_*.py'),
+    ('checks/test_first.py', 'spec_*.py'),
+    ('checks', 'spec_*.py'),
+])
+def test_scope_agrees_with_pytest_for_path_patterns_and_explicit_files(tmp_path, paths, pattern):
+    import subprocess
+    import sys
+    (tmp_path / 'pytest.ini').write_text(f'[pytest]\ntestpaths = {paths}\npython_files = {pattern}\n')
+    files = ['checks/test_first.py', 'checks/spec_second.py', 'other/test_third.py']
+    for file in files:
+        (tmp_path / file).parent.mkdir(exist_ok=True)
+        (tmp_path / file).write_text('def test_data(): pass\n')
+    run = subprocess.run([sys.executable, '-m', 'pytest', '--collect-only', '-q', '-p', 'no:cacheprovider'],
+                         cwd=tmp_path, capture_output=True, text=True)
+    collected = {line.partition('::')[0] for line in run.stdout.splitlines() if '::' in line}
+    assert run.returncode == 0 and len(collected) == 1, (run.stdout, run.stderr)
+    scope = deps.test_scope(cli.load_config(tmp_path))
+    assert {file for file in files if scope(file)} == collected
+
+
+@pytest.mark.parametrize('roots', ['checks/*/', 'checks/../checks', '{root}/checks/test_*.py',
+                                   'checks/**', '**/checks', 'checks/nested'])
+def test_same_scope_in_a_saved_tree_and_on_disk(tmp_path, roots):
+    from flowguard.intent.config import Config
+    files = ['checks/nested/spec_good.py', 'checks/test_outside.py', 'app/test_loader.py']
+    if roots == '**/checks':
+        files = ['.hidden/checks/spec_good.py', 'app/spec_main.py']
+    for file in files:
+        (tmp_path / file).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / file).write_text('def test_data(): pass\n')
+    options = {'testpaths': [roots.format(root=tmp_path.as_posix())], 'python_files': ['spec_*.py']}
+    current = deps.test_scope(Config(tmp_path), options=options)
+    earlier = deps.test_scope(Config(tmp_path), options=options, previous_files=lambda: files)
+    expected = (['checks/test_outside.py'] if roots.startswith('{root}') else
+                ['app/spec_main.py'] if roots == '**/checks' else ['checks/nested/spec_good.py'])
+    for scope in (current, earlier):
+        assert [name for name in files if scope(name)] == expected
+    assert [name for name in files if earlier(name, include_support=True)] == [
+        name for name in files if current(name, include_support=True)]

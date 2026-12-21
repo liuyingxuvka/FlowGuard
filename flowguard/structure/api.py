@@ -901,13 +901,20 @@ class MapHandle:
         pinned = self._baseline_revision(revision)
         cached = self._derived.setdefault('baseline_pytest', {})
         if pinned not in cached or pinned == ':':
-            cached[pinned] = collection_rules(Config(self.root), previous=partial(self._baseline_bytes, pinned),
-                                              previous_files=partial(self._baseline_files, pinned))
+            try:
+                cached[pinned] = collection_rules(Config(self.root), previous=partial(self._baseline_bytes, pinned),
+                                                  previous_files=partial(self._baseline_files, pinned))
+            except store.UnreadableConfig as error:
+                # Keep the reason with the old revision. The catalog names the affected files as
+                # unverified, so a repaired configuration cannot hide fresh errors in the same edit.
+                cached[pinned] = str(error)
         return cached[pinned]
 
     def _baseline_role(self, revision, path, is_test):
         if is_test and path.endswith('.py') and not store._test_support(path):
-            return self._baseline_pytest(revision)[1](path)
+            scope = self._baseline_pytest(revision)
+            # Keep the file out of production evidence when its earlier collection role is unknown.
+            return isinstance(scope, str) or scope[1](path, include_support=True)
         return is_test
 
     def _baseline_facts(self, revision, path, module, is_test=False, *, repair_parts=False):

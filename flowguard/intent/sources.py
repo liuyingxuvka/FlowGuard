@@ -1919,12 +1919,11 @@ def _previous_pointers(change, current):
     return previous, unknown
 
 
-def _test_name(cfg, change):
+def _test_name(options, within):
     """Static file and name patterns only. Selection, parameter IDs and execution belong to pytest."""
-    from .deps import _patterns, collection_rules
-    from flowguard.structure.store import _test_support
+    from .deps import _patterns
+    from flowguard.structure.store import _is_test, _test_support
 
-    options, within = change.graph._baseline_pytest(change.baseline) if change else collection_rules(cfg)
     functions = _patterns(options, 'python_functions', ['test'])
     classes = _patterns(options, 'python_classes', ['Test'])
 
@@ -1935,7 +1934,7 @@ def _test_name(cfg, change):
         parts = link['name'].split('.')
         if not within(file):
             # A test-data loader outside collection can own a rule. Keep test support files distinct.
-            return _test_support(file), ''
+            return _test_support(file) or _is_test(file) and within(file, include_support=True), ''
         if ((len(parts) == 1 or len(parts) == 2 and link['method'] and fits(parts[0], classes))
                 and fits(parts[-1], functions)):
             return True, '::'.join(parts)
@@ -1948,19 +1947,20 @@ NO_TEST_NAME = 'no statically named test at this comment'
 
 def _linked(cfg, found, rows, *, change=None):
     """Return a copy. Only production links participate in location checks or loosening."""
-    from flowguard.structure.store import _is_test, UnreadableConfig
+    from .deps import collection_rules
+    from flowguard.structure.store import _is_test, _test_support
 
-    if not rows:
-        return found, {}
     sites, tests, broken, unknown = {}, {}, {}, {}
     python = {file for file in rows if file.endswith('.py')}
+    if change:
+        python.update(file for file in change.baseline_paths()
+                      if file.endswith('.py') and _is_test(file) and not _test_support(file))
     if python:
-        try:
-            test_name = _test_name(cfg, change)
-        except UnreadableConfig as error:
-            if not change:
-                raise
-            unknown = dict.fromkeys(python, str(error))
+        scope = change.graph._baseline_pytest(change.baseline) if change else collection_rules(cfg)
+        if isinstance(scope, str):
+            unknown = dict.fromkeys(python, scope)
+        else:
+            test_name = _test_name(*scope)
     for file in sorted(rows):
         for link in rows[file]:
             identifier, problem, name = link['id'], link['problem'], link['name']
@@ -1992,8 +1992,8 @@ def linked_catalog(cfg, graph, current, *, change=None, previous=None):
     current, broken = _linked(cfg, current, rows)
     prior, unreadable = {}, set()
     compare = change is not None and change.baseline and previous is not None
-    if compare and (rows or previous.rules):
-        original, unknown = _previous_pointers(change, rows)
+    if compare:
+        original, unknown = _previous_pointers(change, rows) if rows or previous.rules else ({}, {})
         unreadable = unknown.keys() - original.keys()
         previous, prior = _linked(cfg, previous, original, change=change)
         current = replace(current, unknown_links={**unknown, **previous.unknown_links})

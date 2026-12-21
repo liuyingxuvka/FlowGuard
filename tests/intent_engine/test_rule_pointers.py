@@ -588,16 +588,20 @@ def test_unknown_prior_scope_never_claims_a_removal(tmp_path, capsys):
     ('[tool.pytest]\nini_options = false\n', '[tool.pytest.ini_options]\n'),
     ('[tool.flowguard]\nexclude = false\n', '[tool.flowguard]\nexclude = []\n'),
 ])
-def test_broken_previous_scope_does_not_hide_a_new_typo(tmp_path, capsys, before, after):
+@pytest.mark.parametrize('filename', ['start.py', 'test_start.py'])
+def test_broken_previous_scope_does_not_hide_a_new_typo(tmp_path, capsys, before, after, filename):
     code = '# flowguard: rule sample\ndef scan(): pass\n'
     root = _tree(tmp_path, **{
         'pyproject.toml': before,
-        'start.py': code,
+        filename: code,
     })
     _write(root, {'pyproject.toml': after,
-                  'start.py': code + '# flowguard: rule typo\ndef save(): pass\n'})
+                  filename: code + '# flowguard: rule typo\ndef save(): pass\n'})
     output, lines = _static(root, capsys, exit_code=1)
-    assert any(line['kind'] == 'red' and 'start.py:3' in line['text'] for line in lines), output
+    assert any(line['kind'] == 'red' and f'{filename}:3' in line['text'] for line in lines), output
+    if 'ini_options = false' in before:
+        assert any(line['kind'] == 'not compared' and filename in line['places']
+                   and 'ini_options' in str(line['detail']) for line in lines), output
 
 
 def test_function_selector_does_not_bind_a_reassigned_js_name(tmp_path, capsys):
@@ -703,3 +707,24 @@ def test_historical_loader_has_the_same_role_and_fingerprint_as_the_original(tmp
         for record in (baseline.old_record(path, ['nodes']), baseline.old_facts(path)):
             assert [(node['kind'], node['fp']) for node in record['nodes'] if node['qual'] == 'load_batch'] == [
                 ('function', saved)]
+
+
+@pytest.mark.parametrize('settings', [
+    'testpaths = checks\npython_files = checks/test_*.py',
+    'testpaths = checks/test_series.py\npython_files = spec_*.py',
+])
+def test_pytest_path_selection_never_promotes_a_test_helper(tmp_path, capsys, settings):
+    path = 'checks/test_series.py'
+    root = _tree(tmp_path, **{'pytest.ini': f'[pytest]\n{settings}\n'})
+    test = '# flowguard: rule sample\ndef test_data(): assert True\n'
+    _write(root, {path: test})
+    assert f'test link {path}::test_data' in _show(root, capsys, 'sample')
+    _write(root, {path: '# flowguard: rule sample\ndef load_series(): return 7\n\n' + test})
+    assert 'no statically named test' in _static(root, capsys, exit_code=1)[0]
+
+
+def test_imported_helper_in_explicit_test_directory_is_not_a_production_owner(tmp_path, capsys):
+    root = _tree(tmp_path, **{'pytest.ini': '[pytest]\ntestpaths = checks\npython_files = spec_*.py\n',
+                              'checks/spec_one.py': 'from test_series import load_series\ndef test_it(): assert load_series()\n'})
+    _write(root, {'checks/test_series.py': '# flowguard: rule sample\ndef load_series(): return 7\n'})
+    assert 'no statically named test' in _static(root, capsys, exit_code=1)[0]

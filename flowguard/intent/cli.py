@@ -4642,13 +4642,13 @@ def _legacy_bindings(cfg, options):
     """{folder: (files, modules)} of the Python test files that import a flowguard module this version does not
     have (FlowGuard 0.70's bindings import flowguard.map.facts): pytest cannot collect them."""
     import flowguard
-    from .deps import NORECURSEDIRS, _patterns, kept_out, test_scope
+    from .deps import NORECURSEDIRS, _patterns, matches_pytest, test_scope
     package, scope = Path(flowguard.__file__).parent, test_scope(cfg, options=options)
     skipped = _patterns(options, 'norecursedirs', NORECURSEDIRS)
     found = {}
     for folder, names, files in os.walk(cfg.root):
         names[:] = [name for name in names if name not in ('node_modules', '__pycache__')
-                    and not kept_out(Path(folder, name).resolve(), skipped)]
+                    and not matches_pytest(Path(folder, name).resolve(), skipped)]
         for name in files:
             path = Path(folder) / name
             relative = cfg.rel(path)

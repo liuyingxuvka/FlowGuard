@@ -34,44 +34,67 @@ def _pytest_options(cfg):
 NORECURSEDIRS = ['*.egg', '.*', '_darcs', 'build', 'CVS', 'dist', 'node_modules', 'venv', '{arch}']
 
 
-def kept_out(folder, patterns):
-    """Whether pytest's `norecursedirs` keeps it out of `folder` (an absolute path), as pytest's fnmatch_ex
-    matches: a pattern without a path separator matches the folder's name (`flowguard`), one with a
-    separator the folder's whole path (`tests/legacy` matches any path ending in it)."""
+def matches_pytest(path, patterns):
+    """pytest matches a bare pattern against the name, and a path pattern against the full path.
+    The same fnmatch_ex semantics apply to python_files and norecursedirs."""
     import os
     for pattern in patterns:
         if os.sep != '/' and os.sep not in pattern:
             pattern = pattern.replace('/', os.sep)
         if os.sep not in pattern:
-            if fnmatch.fnmatch(folder.name, pattern):
+            if fnmatch.fnmatch(path.name, pattern):
                 return True
-        elif fnmatch.fnmatch(str(folder), pattern if os.path.isabs(pattern) else f'*{os.sep}{pattern}'):
+        elif fnmatch.fnmatch(str(path), pattern if os.path.isabs(pattern) else f'*{os.sep}{pattern}'):
             return True
     return False
 
 
-def test_roots(cfg, testpaths=None):
-    """The configured collection roots, expanding testpaths as pytest does. Roots are absolute for path checks."""
+def test_roots(cfg, testpaths=None, *, previous_files=None):
+    """Resolve pytest's collection roots in the working tree or in the same tree as the earlier options."""
+    import glob
+    import os
     if testpaths is None:
         testpaths = _patterns(_pytest_options(cfg), 'testpaths', [])
+    if not testpaths:
+        return [cfg.root]
+    if previous_files is not None:
+        files = {cfg.root / name for name in previous_files()}
+        directories = {folder for f in files for folder in f.parents if folder.is_relative_to(cfg.root)}
     paths = []
     for value in testpaths:
-        path = Path(value)
-        if path.is_absolute() or not any(char in value for char in '*?['):
-            path = path if path.is_absolute() else cfg.root / path
-            paths.extend([path.resolve()] if path.exists() else [])
-        else:
-            paths.extend(path.resolve() for path in cfg.root.glob(value))
+        pattern = Path(os.path.normpath(cfg.root / value))
+        folders_only = value.endswith(('/', os.sep)) or pattern.name == '**'
+        # A recursive root also lists its children. Pytest visits them under that directory,
+        # not as explicitly requested files that bypass python_files.
+        if pattern.name == '**':
+            pattern = pattern.parent
+        if previous_files is None:
+            if pattern.is_relative_to(cfg.root) and glob.has_magic(str(pattern.relative_to(cfg.root))):
+                matches = glob.iglob(str(pattern.relative_to(cfg.root)), root_dir=cfg.root, recursive=True)
+                paths.extend((cfg.root / name).resolve() for name in matches
+                             if not folders_only or (cfg.root / name).is_dir())
+            elif pattern.is_dir() or not folders_only and pattern.exists():
+                paths.append(pattern.resolve())
+        elif pattern.is_relative_to(cfg.root):
+            parts = pattern.relative_to(cfg.root).parts
+            if not glob.has_magic(str(Path(*parts))):
+                if pattern in directories or not folders_only and pattern in files:
+                    paths.append(pattern)
+            else:
+                paths.extend(name for name in (directories if folders_only else directories | files)
+                             if _root_match(name.relative_to(cfg.root).parts, parts))
     return paths or [cfg.root]
 
 
 def _root_match(parts, pattern):
-    """Match a relative testpaths glob from the project root, including zero folders for **."""
+    """Match an archived relative path with the same hidden-directory boundary as glob.iglob."""
     if not pattern:
         return not parts
     if pattern[0] == '**':
-        return any(_root_match(parts[i:], pattern[1:]) for i in range(len(parts) + 1))
-    return bool(parts) and fnmatch.fnmatch(parts[0], pattern[0]) and _root_match(parts[1:], pattern[1:])
+        return _root_match(parts, pattern[1:]) or bool(parts) and not parts[0].startswith('.') and (
+            _root_match(parts[1:], pattern))
+    return (bool(parts) and (not parts[0].startswith('.') or pattern[0].startswith('.'))
+            and fnmatch.fnmatch(parts[0], pattern[0]) and _root_match(parts[1:], pattern[1:]))
 
 
 def collection_rules(cfg, *, previous=None, previous_files=None):
@@ -94,29 +117,24 @@ def collection_rules(cfg, *, previous=None, previous_files=None):
 
 def test_scope(cfg, *, options=None, previous_files=None):
     """pytest's configured default file scope, never production testfile APIs: `testpaths`, `python_files`
-    and the folders `norecursedirs` keeps pytest out of (below a testpaths entry, `kept_out`)."""
+    and the folders `norecursedirs` keeps pytest out of (below a testpaths entry, `matches_pytest`)."""
     options = _pytest_options(cfg) if options is None else options
     selected = _patterns(options, 'testpaths', [])
-    if previous_files is not None and selected:
-        # A deleted file can still be an earlier test. Use the old roots too.
-        names = {Path(file) for file in previous_files()}
-        names.update(p for file in tuple(names) for p in file.parents)
-        roots = [Path(value) for value in selected]
-        paths = [cfg.root / name for name in names if any(
-            _root_match(name.parts, pattern.parts) if not pattern.is_absolute() else cfg.root / name == pattern
-            for pattern in roots)] or [cfg.root]
-    else:
-        paths = test_roots(cfg, selected)
+    paths = test_roots(cfg, selected, previous_files=previous_files)
     patterns = _patterns(options, 'python_files', ['test_*.py', '*_test.py'])
     skipped = _patterns(options, 'norecursedirs', NORECURSEDIRS)
     def recursed(path, base):
-        return path == base or path.is_relative_to(base) and not any(
-            kept_out(folder, skipped) for folder in path.parents if folder != base and folder.is_relative_to(base))
-    def contains(relative):
+        return path.is_relative_to(base) and not any(
+            matches_pytest(folder, skipped) for folder in path.parents if folder != base and folder.is_relative_to(base))
+    def contains(relative, *, include_support=False):
         path = (cfg.root / relative).resolve()
-        return (path.is_relative_to(cfg.root) and (previous_files is not None or path.is_file()) and path.suffix == '.py'
-                and any(recursed(path, base) for base in paths)
-                and any(fnmatch.fnmatchcase(path.name, pattern) for pattern in patterns))
+        if not path.is_relative_to(cfg.root) or path.suffix != '.py' or previous_files is None and not path.is_file():
+            return False
+        # An explicitly selected file bypasses python_files. A helper under a selected directory can be
+        # test support for a rule link even when it is not a test pytest will collect.
+        matched = matches_pytest(path, patterns)
+        return any(path == base or recursed(path, base) and (matched or include_support and base != cfg.root)
+                   for base in paths)
     return contains
 
 
@@ -151,7 +169,7 @@ def own_python_tests(cfg):
     for folder, names, files in os.walk(cfg.root):
         names[:] = [name for name in names if name not in ('node_modules', '__pycache__', '.git', '.hg', '.svn')
                     and not _environment(Path(folder, name))
-                    and not kept_out(Path(folder, name).resolve(), skipped)]
+                    and not matches_pytest(Path(folder, name).resolve(), skipped)]
         for name in files:
             relative = (Path(folder) / name).relative_to(cfg.root).as_posix()
             if name.endswith('.py') and relative != SENTINEL_FILE and scope(relative):
