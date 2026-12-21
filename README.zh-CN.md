@@ -104,7 +104,7 @@ red: same LATE_FEE: on days=5: the reference checkout/fees.py:late_fee returns 4
 演示脚本会在临时目录里新建一个一次性 Git 仓库，把原生 `pytest` 和 FlowGuard 的运行结果并排打印出来。
 
 ```bash
-git clone --depth 1 --branch v8.0.1 https://github.com/liuyingxuvka/FlowGuard.git
+git clone --depth 1 --branch v8.0.2 https://github.com/liuyingxuvka/FlowGuard.git
 cd FlowGuard
 python -m pip install -e .
 python examples/fee-drift-demo/run_demo.py
@@ -127,14 +127,14 @@ python examples/fee-drift-demo/run_demo.py
 <details>
 <summary>安装、接入检查和读懂结果</summary>
 
-在测试环境用 Python 3.11+ 和 Git 从本仓库安装 `v8.0.1`。PyPI 同名包是另一个项目。TS/JS 选第二条，两条都支持 Prisma 和 SQL。
+在测试环境用 Python 3.11+ 和 Git 从本仓库安装 `v8.0.2`。PyPI 同名包是另一个项目。TS/JS 选第二条，两条都支持 Prisma 和 SQL。
 
 ```bash
-python -m pip install "flowguard @ git+https://github.com/liuyingxuvka/FlowGuard.git@v8.0.1"
-python -m pip install "flowguard[languages] @ git+https://github.com/liuyingxuvka/FlowGuard.git@v8.0.1"
+python -m pip install "flowguard @ git+https://github.com/liuyingxuvka/FlowGuard.git@v8.0.2"
+python -m pip install "flowguard[languages] @ git+https://github.com/liuyingxuvka/FlowGuard.git@v8.0.2"
 ```
 
-要固定到某次提交，请用[发布说明](https://github.com/liuyingxuvka/FlowGuard/releases/tag/v8.0.1)里的命令。若只给出完整提交号，用它替换上面命令里的标签。
+要固定到某次提交，请用[发布说明](https://github.com/liuyingxuvka/FlowGuard/releases/tag/v8.0.2)里的命令。若只给出完整提交号，用它替换上面命令里的标签。
 
 启用前，AI 会按[技能说明](./.agents/skills/flowguard/SKILL.md)先给你看会改哪些文件。清单包括开发说明
 （`AGENTS.md`、`CLAUDE.md` 中已有的 FlowGuard 规则块）、测试和 CI 配置、需要调整的 npm 测试设置、

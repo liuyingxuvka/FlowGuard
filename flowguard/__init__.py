@@ -4,4 +4,4 @@ PYTEST_DONT_REWRITE
 The CLI imports this assertion-free module before pytest discovers the plugin.
 """
 
-__version__ = "8.0.1"
+__version__ = "8.0.2"

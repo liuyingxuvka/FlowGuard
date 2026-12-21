@@ -1,5 +1,17 @@
 # Changelog
 
+## v8.0.2 - 2026-12-21 - Keep production rule links in test-data loaders
+
+**PATCH.** No migration. Keep the existing project settings, comments and saved
+decisions. The next check refreshes cached map records whose role changed.
+
+- FlowGuard now consults the project's pytest collection settings when a production
+  module has a test-like name. A data loader outside the test scope can point to the
+  decision it implements, and a test helper still cannot stand in for a named test.
+- Checks use the collection settings from each revision when comparing a rule's
+  location. An unreadable earlier setting is reported as unverified. Correcting it
+  no longer hides a new misspelled rule.
+
 ## v8.0.1 - 2026-12-20 - Preserve project checks and explain missing evidence
 
 **PATCH.** Existing project files, saved decisions and commands keep their format.
