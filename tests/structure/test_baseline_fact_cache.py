@@ -256,3 +256,15 @@ def test_first_part_request_writes_each_baseline_record_once(tmp_path, monkeypat
         monkeypatch.setattr(graph, '_put_parts', count)
         assert graph._baseline_part('HEAD', 'app.py', 'app', 'nodes')
         assert len(saved) == 1
+
+
+def test_explicit_test_role_stays_distinct_in_every_view_and_after_reopen(tmp_path):
+    root = project(tmp_path)
+    for order in ((True, False), (False, True)):
+        with closing(build(root)) as graph:
+            for flag in order:
+                nodes = graph._baseline_part('HEAD', 'app.py', 'app', 'nodes', flag)
+                record = graph._baseline_record('HEAD', 'app.py', 'app', ('nodes',), flag)
+                assert record['nodes'] == nodes == graph._baseline_facts('HEAD', 'app.py', 'app', flag)['nodes']
+                function = next(node for node in nodes if node['qual'] == 'eligible')
+                assert (function['kind'] == 'test') is flag

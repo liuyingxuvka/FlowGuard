@@ -1948,13 +1948,12 @@ NO_TEST_NAME = 'no statically named test at this comment'
 def _linked(cfg, found, rows, *, change=None):
     """Return a copy. Only production links participate in location checks or loosening."""
     from .deps import collection_rules
-    from flowguard.structure.store import _is_test, _test_support
+    from flowguard.structure.store import _ambiguous_test_filename, _is_test
 
     sites, tests, broken, unknown = {}, {}, {}, {}
     python = {file for file in rows if file.endswith('.py')}
     if change:
-        python.update(file for file in change.baseline_paths()
-                      if file.endswith('.py') and _is_test(file) and not _test_support(file))
+        python.update(file for file in change.baseline_paths() if _ambiguous_test_filename(file))
     if python:
         scope = change.graph._baseline_pytest(change.baseline) if change else collection_rules(cfg)
         if isinstance(scope, str):

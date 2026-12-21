@@ -834,10 +834,15 @@ def _test_support(path):
     return in_test_directory(path) or Path(path).name == 'conftest.py'
 
 
+def _ambiguous_test_filename(path):
+    """Only refine a filename heuristic. Preserve explicit roles and test support."""
+    return path.endswith('.py') and _is_test(path) and not _test_support(path)
+
+
 def _test_roles(root, files):
     """Only a Python filename outside test support folders needs disambiguating."""
     tests = {f for f in files if _is_test(f)}
-    ambiguous = {f for f in tests if f.endswith('.py') and not _test_support(f)}
+    ambiguous = {f for f in tests if _ambiguous_test_filename(f)}
     if ambiguous:
         from flowguard.intent.config import Config
         from flowguard.intent.deps import collection_rules

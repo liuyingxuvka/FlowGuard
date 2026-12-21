@@ -911,7 +911,7 @@ class MapHandle:
         return cached[pinned]
 
     def _baseline_role(self, revision, path, is_test):
-        if is_test and path.endswith('.py') and not store._test_support(path):
+        if is_test and store._ambiguous_test_filename(path):
             scope = self._baseline_pytest(revision)
             # Keep the file out of production evidence when its earlier collection role is unknown.
             return isinstance(scope, str) or scope[1](path, include_support=True)

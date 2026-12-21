@@ -13,6 +13,8 @@ decisions. The next check refreshes cached map records whose role changed.
   no longer hides a new misspelled rule.
 - Field navigation still names tests run explicitly outside normal collection.
   A production loader importing the same module does not count as a test.
+  A saved comparison keeps an explicitly supplied test role, including after
+  reopening the cache.
 
 ## v8.0.1 - 2026-12-20 - Preserve project checks and explain missing evidence
 
