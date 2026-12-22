@@ -1,5 +1,16 @@
 # Changelog
 
+## v8.0.3 - 2026-12-22 - Separate fields of unrelated Python classes
+
+**PATCH.** No migration. Existing comments, settings and saved decisions still work.
+
+- The shared-writer advisory and field impact counts now distinguish Python
+  classes with the same name in different modules. An explicit field search
+  still shows the assignments across those modules.
+- Writers of the same class still count together through re-exports. A changed
+  import is compared with its earlier target, so a new group of writers cannot
+  be dismissed as existing debt. Unresolved assignments remain visible.
+
 ## v8.0.2 - 2026-12-21 - Keep production rule links in test-data loaders
 
 **PATCH.** No migration. Keep the existing project settings, comments and saved

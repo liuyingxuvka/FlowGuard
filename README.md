@@ -105,7 +105,7 @@ Both copies can charge 6 and violate a separate rule requiring 4. Change the rul
 The script creates a throwaway Git repo in a temp directory and compares native `pytest` against FlowGuard side by side.
 
 ```bash
-git clone --depth 1 --branch v8.0.2 https://github.com/liuyingxuvka/FlowGuard.git
+git clone --depth 1 --branch v8.0.3 https://github.com/liuyingxuvka/FlowGuard.git
 cd FlowGuard
 python -m pip install -e .
 python examples/fee-drift-demo/run_demo.py
@@ -128,14 +128,14 @@ Your AI runs the commands and maintains the annotations below. Read on if you wa
 <details>
 <summary>Install, enable checks, and read the results</summary>
 
-Use Python 3.11+ and Git in a test environment. Install `v8.0.2` from this repository. PyPI has an unrelated namesake. Choose the second line for TS/JS. Both include Prisma and SQL.
+Use Python 3.11+ and Git in a test environment. Install `v8.0.3` from this repository. PyPI has an unrelated namesake. Choose the second line for TS/JS. Both include Prisma and SQL.
 
 ```bash
-python -m pip install "flowguard @ git+https://github.com/liuyingxuvka/FlowGuard.git@v8.0.2"
-python -m pip install "flowguard[languages] @ git+https://github.com/liuyingxuvka/FlowGuard.git@v8.0.2"
+python -m pip install "flowguard @ git+https://github.com/liuyingxuvka/FlowGuard.git@v8.0.3"
+python -m pip install "flowguard[languages] @ git+https://github.com/liuyingxuvka/FlowGuard.git@v8.0.3"
 ```
 
-To pin a commit, use the command in the [release notes](https://github.com/liuyingxuvka/FlowGuard/releases/tag/v8.0.2) or the full source commit in place of the tag.
+To pin a commit, use the command in the [release notes](https://github.com/liuyingxuvka/FlowGuard/releases/tag/v8.0.3) or the full source commit in place of the tag.
 
 Before enabling, your AI uses the [skill](./.agents/skills/flowguard/SKILL.md) to show you what will change.
 The list covers development instructions (`AGENTS.md`, an existing FlowGuard block in `CLAUDE.md`), test setup

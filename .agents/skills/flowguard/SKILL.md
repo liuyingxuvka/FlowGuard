@@ -12,11 +12,11 @@ description: Give a coding AI a read-only project check and guard agreements in 
    JS/TS needs `[languages]`.
 
    ```bash
-   python -m pip install "flowguard @ git+https://github.com/liuyingxuvka/FlowGuard.git@v8.0.2"
-   python -m pip install "flowguard[languages] @ git+https://github.com/liuyingxuvka/FlowGuard.git@v8.0.2"
+   python -m pip install "flowguard @ git+https://github.com/liuyingxuvka/FlowGuard.git@v8.0.3"
+   python -m pip install "flowguard[languages] @ git+https://github.com/liuyingxuvka/FlowGuard.git@v8.0.3"
    ```
 
-   See the [release](https://github.com/liuyingxuvka/FlowGuard/releases/tag/v8.0.2) for the pinned command.
+   See the [release](https://github.com/liuyingxuvka/FlowGuard/releases/tag/v8.0.3) for the pinned command.
    Use the full source commit in place of the tag.
 
 2. In a disposable copy outside the project, keep source, tests and settings as ordinary files.
