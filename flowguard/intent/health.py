@@ -1340,27 +1340,36 @@ def writers(change, index, rows=None, *, listed=False, reuse=False):
     writes read (show of one field). A member (a function writing it) is new when the baseline code had no such
     issue or that function did not write it then. `listed`: the view lists each write below the issue (`show
     Model.field`), so its text counts the places instead of naming them again."""
-    from .owners import position_spelling, row_function
+    from .owners import by_field_class, position_spelling, row_function
     found = _findings()
     found.ran.add('writers')
     owned = {anchor.name.casefold() for anchor in index.entries if anchor.kind == 'owner'}
     tests = _test_files(change.graph)
 
-    def unowned(rows):
+    def unowned(rows, bindings):
         by_field = {}
         for row in rows:
             if (key := written_field(row, tests)) is not None:
                 by_field.setdefault(key, []).append(row)
-        return {name: rows for name, rows in by_field.items()
-                if len({row['file'] for row in rows}) >= WRITER_FILES and name.casefold() not in owned}
+        shared = {}
+        for name, members in by_field.items():
+            if name.casefold() in owned or len({row['file'] for row in members}) < WRITER_FILES:
+                continue
+            for cls, group in by_field_class(bindings, members).items():
+                if len({row['file'] for row in group}) >= WRITER_FILES:
+                    shared[name, cls] = group
+        return shared
 
-    by_field = unowned(change.writes() if rows is None else rows)
-    before = unowned(change.baseline_writes() if change.baseline_paths() else change.writes()) \
-        if by_field and rows is None and change.baseline else None
+    by_field = unowned(change.writes() if rows is None else rows, change.graph)
+    before = None
+    if by_field and rows is None and change.baseline:
+        before = unowned(change.baseline_writes(), change.baseline_definitions()) if change.baseline_paths() else by_field
     groups = _HealthGroups(change.graph, 'writer_groups') if reuse and rows is None else None
-    for name, members in sorted(by_field.items(), key=lambda item: (-len({row['file'] for row in item[1]}), item[0])):
+    ordered = sorted(by_field, key=lambda key: (-len({row['file'] for row in by_field[key]}), key[0], key[1] or ''))
+    for name, cls in ordered:
+        members = by_field[name, cls]
         functions = list(dict.fromkeys(position_spelling(change.graph, row_function(row)) for row in members))
-        earlier = before.get(name, []) if before is not None else None
+        earlier = before.get((name, cls), []) if before is not None else None
         if groups is None:
             found.issues.append(_writer_group(name, members, functions, earlier, listed))
         else:

@@ -593,6 +593,22 @@ def _agreed_class(graph, owner, field=None):
     return ident if node and node['kind'] == 'class' else None
 
 
+def field_class(graph, row):
+    """The Python class behind a typed field read or write, when established by the map."""
+    if (row.get('language', 'python') == 'python' and row.get('how', 'attribute') == 'attribute'
+            and row.get('owner') and row.get('model')):
+        return graph.defining_class(f'{row["owner"]}:{row["model"]}')
+    return None
+
+
+def by_field_class(graph, rows):
+    """Partition one field spelling. An unbound write stays visible, but cannot join distinct local classes."""
+    groups = {}
+    for row in rows:
+        groups.setdefault(field_class(graph, row), []).append(row)
+    return groups
+
+
 def _of_class(graph, row, cls):
     """Exclude writes bound to a different class. A JS/TS instance names its defining module directly."""
     if cls is None or row.get('how') != 'attribute' or not row.get('owner'):
@@ -600,8 +616,7 @@ def _of_class(graph, row, cls):
     ident = f'{row["owner"]}:{row["model"]}'
     if row.get('language', 'python') != 'python':
         return ident == cls
-    found = graph.defining_class(ident)
-    return found is None or found == cls
+    return field_class(graph, row) in (None, cls)
 
 
 def holds_field(row, *, graph=None, cls=None):
@@ -2131,19 +2146,25 @@ def field_impact(change, index):
     open_writers, readers_of, writers_of = None, {}, {}
     unnamed_fields = None
 
+    def functions_by_class(rows):
+        return {cls: {row_function(row) for row in members}
+                for cls, members in by_field_class(graph, rows).items()}
+
     def counts_for(field, row, own, *, grouped=False):
         """The field's standalone counts and fuller detail. `own` are the writers the line already names."""
         nonlocal open_writers, unnamed_fields
+        cls = field_class(graph, row)
         if field not in writers_of:
-            writers_of[field] = {writer for writer, items in now.items() if field in items}
-        others = sorted(writers_of[field] - own)
+            writers_of[field] = functions_by_class(item for items in every.values() for item in items.get(field, ()))
+        writers_here = writers_of[field].get(cls, set())
+        others = sorted(writers_here - own)
         model = field.rpartition('.')[0]
         if row.get('language', 'python') == 'python' and row['how'] == 'attribute':
             # A Python class's field: the functions that read it as `MapHandle.field_reads` types a read (through
             # self, an annotated name or a declared field type), which a read through an untyped name is not.
             if field not in readers_of:
-                readers_of[field] = sorted({row_function(read) for read in graph.field_reads(field)})
-            readers, read = readers_of[field], field
+                readers_of[field] = functions_by_class(graph.field_reads(field))
+            readers, read = sorted(readers_of[field].get(cls, ())), field
             if unnamed_fields is None:
                 unnamed_fields = {item['field'] for item in graph.writes(by_name=True)
                                   if item['language'] == 'python' and item['how'] == 'name'}
@@ -2160,9 +2181,9 @@ def field_impact(change, index):
             counted = f', {_counted(len(readers), "reader")} of {model}'
         if open_writers is None:
             reported = change.held('open writers', lambda: writers(change, index))
-            open_writers = {issue.name for issue in reported.issues}
-        counted = _counted(len(writers_of[field]), 'writer') + counted if grouped else _counted(len(others), 'other writer') + counted
-        if f'writers:{field}' in open_writers:
+            open_writers = {(issue.name, writer) for issue in reported.issues for writer in issue.nodes}
+        counted = _counted(len(writers_here), 'writer') + counted if grouped else _counted(len(others), 'other writer') + counted
+        if any((f'writers:{field}', writer) in open_writers for writer in writers_here):
             writer_count, separator, reader_count = counted.partition(', ')
             counted = writer_count + ' (no writers agreement)' + separator + reader_count
         detail = [f'other writer of {field}: {other}' for other in others[:10]]
@@ -2193,7 +2214,7 @@ def field_impact(change, index):
                     new_classes.setdefault((file, owner), []).append((function, field))
                     grouped_fields.setdefault(function, set()).add(field)
                     continue
-            by_field.setdefault(field, []).append(function)
+            by_field.setdefault((field, field_class(graph, row)), []).append(function)
 
     def location(function):
         name, file, line = node(function)
@@ -2209,7 +2230,7 @@ def field_impact(change, index):
         found.lines.append(Line('impact', f'impact:class:{file}:{owner}', members[0][0],
                                 f'{owner} is new and writes {_counted(len(fields), "field")} ({file})', places=places,
                                 detail=tuple(detail)))
-    for field, functions in by_field.items():
+    for (field, _), functions in by_field.items():
         if len(functions) < 2:
             continue
         functions.sort(key=lambda function: (node(function)[1], node(function)[2], function))

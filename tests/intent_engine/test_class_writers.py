@@ -292,3 +292,115 @@ def test_the_view_of_an_agreement_keeps_the_reads_of_its_field(tmp_path):
         'reads Project.dirty app/readers.py:14 read_runtime (attribute)',
         'reads Project.dirty tests/test_domain.py:7 test_rename (attribute)',
         'reads Project.dirty tests/test_domain.py:9 test_rename (attribute)'], text
+
+
+LOCAL_REPORTER = """
+    class Reporter:
+        def __init__(self):
+            self.issues = []
+
+        def count(self):
+            return len(self.issues)
+"""
+
+
+def _report(module, action):
+    return f"""
+        from {module} import Reporter
+
+        def {action}(report: Reporter):
+            report.issues = []
+    """
+
+
+def test_three_independent_reporters_do_not_share_a_field_by_spelling(tmp_path):
+    # Each script owns its own class and list. An explicit search should still find all three sites.
+    root = _commit(tmp_path, {f'{file}.py': LOCAL_REPORTER for file in ('draft', 'plan', 'notes')})
+    code, text = _static(root, '--all')
+    assert code == 0 and 'writers:Reporter.issues' not in text, text
+    code, text = _flowguard(root, 'show', 'Reporter.issues')
+    assert code == 0 and 'without a registered writer agreement' not in text, text
+    for file in ('draft', 'plan', 'notes'):
+        assert f'writes Reporter.issues {file}.py:3 Reporter.__init__' in text, text
+
+
+def test_shared_writers_count_the_defining_class_through_reexports_and_ignore_local_namesakes(tmp_path):
+    from tests.intent_engine.test_static_classification import _found
+    root = _commit(tmp_path, {'other.py': LOCAL_REPORTER, 'book/domain.py': LOCAL_REPORTER,
+                              'book/__init__.py': 'from book.domain import Reporter\n',
+                              'clear.py': _report('book.domain', 'clear')})
+    code, text = _static(root)
+    assert code == 0 and 'write Reporter.issues' not in text, text
+    _write(root, {'reset.py': _report('book', 'reset')})
+    code, text = _static(root)
+    assert code == 0 and '2 other writers (no writers agreement), 1 reader' in text, text
+    found = _found(root, everything=True)
+    issue, = [issue for issue in found.issues if issue.name == 'writers:Reporter.issues']
+    assert issue.files == {'book/domain.py', 'clear.py', 'reset.py'}
+    assert issue.fresh == issue.nodes
+    code, text = _flowguard(root, 'show', 'Reporter.issues')
+    assert code == 0 and 'written by 3 files in 3 places' in text, text
+    assert 'writes Reporter.issues other.py:3' in text
+
+
+def test_changing_only_a_reexport_does_not_project_a_new_shared_writer_into_the_baseline(tmp_path):
+    from tests.intent_engine.test_static_classification import _found
+    root = _commit(tmp_path, {'old.py': LOCAL_REPORTER, 'new.py': LOCAL_REPORTER,
+                              'public.py': 'from old import Reporter\n', 'reset.py': _report('public', 'reset'),
+                              'clear.py': _report('new', 'clear')})
+    code, text = _static(root)
+    assert code == 0 and 'write Reporter.issues' not in text, text
+    _write(root, {'public.py': 'from new import Reporter\n'})
+    # Only the export changed. The daily view must not call this old debt. The complete view
+    # names the newly shared writers, including the one reached through the changed export.
+    code, text = _static(root)
+    assert code == 0 and 'before:' not in text, text
+    code, text = _static(root, '--all')
+    assert code == 0 and text.count('impact: no writers agreement for Reporter.issues') == 3, text
+    assert 'reset.py:reset writes Reporter.issues, which 3 files write' in text
+    issue, = [item for item in _found(root, everything=True).issues if item.name == 'writers:Reporter.issues']
+    assert issue.files == {'new.py', 'reset.py', 'clear.py'}
+    assert issue.fresh == issue.nodes
+    _write(root, {'public.py': 'from old import Reporter\n'})
+    code, text = _static(root)
+    assert code == 0 and 'write Reporter.issues' not in text, text
+
+
+def test_each_shared_field_counts_its_own_writers_even_when_both_classes_cross_the_threshold(tmp_path):
+    from tests.intent_engine.test_static_classification import _found
+    root = _commit(tmp_path, {**{f'{module}.py': LOCAL_REPORTER for module in ('notes', 'plans')},
+                              **{f'{module}_{action}.py': _report(module, action) for module in ('notes', 'plans')
+                                 for action in ('clear', 'reset')}})
+    expected = {frozenset({f'{m}.py', f'{m}_clear.py', f'{m}_reset.py'}) for m in ('notes', 'plans')}
+    reports = [item for item in _found(root).issues if item.name == 'writers:Reporter.issues']
+    assert len(reports) == 2 and {item.files for item in reports} == expected
+    assert all(not item.fresh for item in reports)
+    _write(root, {'empty.py': _report('notes', 'empty'), 'finish.py': _report('plans', 'finish')})
+    code, text = _static(root)
+    assert code == 0 and '2 impact' in text and '+1 more' in text, text
+    code, text = _flowguard(root, 'show', '--last', '--full')
+    assert code == 0, text
+    for action, module in [('empty', 'notes'), ('finish', 'plans')]:
+        title = f'{action} now writes Reporter.issues; 3 other writers (no writers agreement), 1 reader'
+        assert title in text, text
+        details = text.split(title, 1)[1].split('impact:', 1)[0]
+        assert f'reader of Reporter.issues: {module}:Reporter.count' in details
+        for name in ('clear', 'reset'):
+            assert f'other writer of Reporter.issues: {module}_{name}:{name}' in details
+
+
+def test_an_unmapped_import_still_leaves_a_lead_for_three_writers(tmp_path):
+    from tests.intent_engine.test_static_classification import _found
+    root = _commit(tmp_path, {f'{action}.py': _report('outside', action) for action in ('open', 'close', 'reset')})
+    issue, = [item for item in _found(root).issues if item.name == 'writers:Reporter.issues']
+    assert issue.files == {'open.py', 'close.py', 'reset.py'}
+
+
+def test_an_unresolved_import_cannot_join_three_proven_distinct_classes(tmp_path):
+    root = _commit(tmp_path, {**{f'{name}.py': LOCAL_REPORTER for name in ('one', 'two', 'three')},
+                              'extra.py': _report('external', 'extra')})
+    code, text = _static(root, '--all')
+    assert code == 0 and 'writers:Reporter.issues' not in text, text
+    code, text = _flowguard(root, 'show', 'Reporter.issues')
+    assert code == 0 and text.count('writes Reporter.issues ') == 4, text
+    assert 'without a registered writer agreement' not in text

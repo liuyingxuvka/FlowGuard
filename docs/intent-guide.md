@@ -1777,9 +1777,10 @@ record applies. A failed explicit agreement or a write outside a declared value 
 
 ### Missing owners, creators and labels
 
-- Three or more files writing a field without a registered writer agreement can prompt inspection. Follow
-  `show Model.field` for the actual places. A missing partner on a registered `together` agreement has its own
-  check.
+- Three or more files writing a field without a registered writer agreement can prompt inspection. In Python,
+  FlowGuard counts each defining class separately. Unresolved writes form their own group.
+  `show Model.field` still lists all matching locations, including those with the same spelling.
+  A missing partner on a registered `together` agreement has its own check.
 - A model that production code reads or deletes can lack a visible creator in the mapped code, migrations and
   seeds. The notice identifies earlier readers where known. Prisma views and tables only updated are different
   cases. Check external data sources before adding any creation code. Record an intentional external creator

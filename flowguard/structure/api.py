@@ -212,8 +212,8 @@ class MapHandle:
         through at most four imports; None when no class of the map is reached. Read once per id."""
         return self._defining_class(ident)
 
-    def _defining_class(self, ident, classes=None):
-        held = self._derived.setdefault('defining_class', {})
+    def _defining_class(self, ident, classes=None, *, definitions=None):
+        held = self._derived.setdefault('defining_class', {}) if definitions is None else definitions._class_ids
         if ident not in held:
             if 'module_imports' not in self._derived:
                 imports = store.parts(self.con, ('facts.imports',))['facts.imports']
@@ -221,12 +221,21 @@ class MapHandle:
                                                    self.con.execute('SELECT path, module FROM file ORDER BY rowid')}
             imports, spelled, found = self._derived['module_imports'], ident, None
             for _ in range(5):
-                if node := self._canonical_node(spelled, classes):
-                    found = node['id'] if node['kind'] == 'class' else None
-                    break
                 module, _, qual = spelled.partition(':')
+                if definitions is not None and module in definitions.modules:
+                    # An edited re-export may point to another class now. Follow the old binding, including
+                    # an absent module, without consulting the current version of that module.
+                    record = definitions.modules[module]
+                    node = definitions.node(module, qual)
+                    bindings = record.get('facts', {}).get('imports', {})
+                else:
+                    node = self._canonical_node(spelled, classes)
+                    bindings = imports.get(module, {})
+                if node:
+                    found = node.get('id', spelled) if node['kind'] == 'class' else None
+                    break
                 head, dot, rest = qual.partition('.')
-                target = imports.get(module, {}).get(head)
+                target = bindings.get(head)
                 if not target or (':' not in target and not rest):
                     break
                 spelled = target + dot + rest if ':' in target else target + ':' + rest
@@ -463,7 +472,7 @@ class MapHandle:
         facts at a baseline commit: every other file keeps the map's. Built as the map builds its own."""
         return Definitions(self, replaced)
 
-    def _receiver_types(self, records):
+    def _receiver_types(self, records, definitions=None):
         # Receiver binding mostly looks up actual class nodes. Batch just those identities, while the public
         # canonical lookup and any non-class or missing name still read the live node table.
         if 'receiver_classes' not in self._derived:
@@ -471,13 +480,15 @@ class MapHandle:
         classes = self._derived['receiver_classes']
 
         def canonical(ident):
-            if owner := self._defining_class(ident, classes):
+            if owner := self._defining_class(ident, classes, definitions=definitions):
                 return owner
+            if definitions is not None and ident.partition(':')[0] in definitions.modules:
+                return ident
             node = self._canonical_node(ident, classes)
             return node['id'] if node else None
 
         def is_class(ident):
-            return self._defining_class(ident, classes) is not None
+            return self._defining_class(ident, classes, definitions=definitions) is not None
 
         return ReceiverTypes(records, canonical, is_class)
 
@@ -563,7 +574,7 @@ class MapHandle:
         rows = []
         mapped = facts is None
         records = self._mapped_write_records() if mapped else list(facts)
-        receivers = self._derived.get('receivers') if mapped else None
+        receivers = self._derived.get('receivers') if mapped and definitions is None else None
         _, dot, wanted = target.casefold().rpartition('.') if target is not None else ('', '', '')
         indexed = self._mapped_write_assignments(records, wanted) if dot and mapped else None
         indices = range(len(records)) if indexed is None else sorted(self._derived['write_fact_indices'] | indexed.keys())
@@ -620,8 +631,8 @@ class MapHandle:
                                      reason='property assignment matched by field name only', language=kind))
                 elif kind == 'python':
                     if receivers is None and (row.get('receiver_type') or row.get('operation') == 'inplace'):
-                        receivers = self._receiver_types(records)
-                        if mapped:
+                        receivers = self._receiver_types(records, definitions)
+                        if mapped and definitions is None:
                             self._derived['receivers'] = receivers
                     receiver = self._python_write_receiver(row, receivers)
                     if receiver is None or receiver[-1] and not by_name:
@@ -2918,7 +2929,15 @@ class Definitions:
         schemas = dict((path, schema) for path, schema in graph._schema_rows() if path not in records)
         schemas.update(_schema_rows_of(records.items()))
         self.models = _models_of([(path, schemas[path]) for path in sorted(schemas)])
-        self._owns, self._envs = {}, {}
+        self._owns, self._envs, self._class_ids, self._nodes = {}, {}, {}, {}
+
+    def node(self, module, qual):
+        if module not in self._nodes:
+            self._nodes[module] = {node['qual']: node for node in self.modules[module].get('nodes', ())}
+        return self._nodes[module].get(qual)
+
+    def defining_class(self, ident):
+        return self.graph._defining_class(ident, definitions=self)
 
     def _own(self, module):
         from . import decide
